@@ -33,6 +33,8 @@ import { finishForTone, technicalRelief, TECHNICAL_RELIEF_SCALE_M } from "./scen
 import { FRA_BCN_NM, flightCostRouteAtLoad } from "../src/integration/flightcostRoute.ts";
 import { FC_ORIGIN, FC_PROTOCOL, FC_VERSION, PRESETS, flightCostDesign, layoutFor, presetFor, resolveFlightCostAircraft, withCabinLayout, routeModelFor } from "../src/integration/flightcost.ts";
 import { SELECTED_EXPLODE_FRACTION, fitAircraftFrame, meshFramePoints, type SceneFrameArea } from "./scene/framing.ts";
+import RedesignWorker from "./redesign.worker.ts?worker&inline";
+import { restoreRedesignResult, type RedesignRequest, type RedesignResponse } from "./redesignWorkerProtocol.ts";
 
 performance.mark("oac:module-ready");
 
@@ -138,13 +140,12 @@ function baseOf(id: string): Evaluation {
   return e;
 }
 
-let result: ReturnType<typeof evaluateConfiguration>;
+type ConfigurationResult = ReturnType<typeof evaluateConfiguration>;
+let result: ConfigurationResult;
 
-function compute() {
-  const baseDef = definitionFor(state.aircraftId);
+function configurationDefinition(baseDef: AircraftDefinition): AircraftDefinition {
   const layout = layoutFor(state.aircraftId, state.layoutId);
-  const def = layout ? withCabinLayout(baseDef, layout) : baseDef;
-  return evaluateConfiguration(def, leversFor(def, state.values), state.mode, baseOf(state.aircraftId));
+  return layout ? withCabinLayout(baseDef, layout) : baseDef;
 }
 
 // Keep the accepted controls, calculations and meshes together when an attempted
@@ -158,8 +159,7 @@ let raiseLimit = Infinity;
 let reverserLimit = 100;
 let mountNotice = "";
 
-function applyConfiguration(): void {
-  const candidate = compute();
+function applyConfiguration(candidate: ConfigurationResult): void {
   const def = candidate.ev.definition;
   const limits = installationLimits(def);
   const limit = Math.floor(limits.raise * 100) / 100;
@@ -179,10 +179,95 @@ function applyConfiguration(): void {
   reverserLimit = limits.reverse;
   state.reverserDeployment = Math.min(state.reverserDeployment, reverserLimit / 100);
   accepted = configurationState();
+  syncAircraftTitle();
 }
 
 let calculationFrame = 0;
 let configurationPending = false;
+let redesignWorker: Worker | null = null;
+let activeRedesign: { request: RedesignRequest; started: number } | null = null;
+let nextRedesignId = 0;
+let waitingForRedesignFrame = false;
+
+function updateRedesignStatus(status: "idle" | "pending" | "error"): void {
+  state.busy = status === "pending";
+  document.body.classList.toggle("busy", state.busy);
+  $("redesign-progress").hidden = !state.busy;
+  const label = $("redesign-status");
+  const text = state.busy ? "Пересчитываем проект…" : status === "error"
+    ? "Не удалось пересчитать проект. Повторите изменение." : "";
+  if (label.textContent !== text) label.textContent = text;
+  label.dataset.state = status;
+  $<HTMLButtonElement>("fc-copy").disabled = state.busy;
+  $<HTMLButtonElement>("fc-send").disabled = state.busy;
+  $("metrics").setAttribute("aria-busy", String(state.busy));
+}
+
+function discardRedesign(): void {
+  activeRedesign = null;
+  redesignWorker?.terminate();
+  redesignWorker = null;
+}
+
+function failRedesign(): void {
+  discardRedesign();
+  Object.assign(state, accepted);
+  syncHeader();
+  renderScenarios();
+  renderLevers();
+  updateRedesignStatus("error");
+}
+
+function createRedesignWorker(): Worker {
+  const worker = new RedesignWorker();
+  worker.onmessage = ({ data }: MessageEvent<RedesignResponse>) => {
+    if (worker !== redesignWorker) return;
+    // A native range change can be queued for the upcoming frame. Commit that
+    // input first so a finished, superseded request cannot repaint the view.
+    if (calculationFrame) finishPendingCalculation();
+    const active = activeRedesign;
+    if (worker !== redesignWorker || !active || data.id !== active.request.id) return;
+    if ("error" in data) {
+      failRedesign();
+      return;
+    }
+    activeRedesign = null;
+    run(restoreRedesignResult(data.result, active.request), active.started);
+    if (document.body.classList.contains("method-mode")) {
+      renderCurrentMethod();
+      updateRedesignStatus("idle");
+    } else waitingForRedesignFrame = true;
+  };
+  const onFailure = (event: Event) => {
+    if (worker !== redesignWorker) return;
+    if (calculationFrame) finishPendingCalculation();
+    if (worker !== redesignWorker) return;
+    event.preventDefault();
+    if (activeRedesign) failRedesign();
+    else discardRedesign();
+  };
+  worker.onerror = onFailure;
+  worker.onmessageerror = onFailure;
+  return worker;
+}
+
+function startRedesign(): void {
+  mountNotice = "";
+  updateRedesignStatus("pending");
+  try {
+    const baseDefinition = definitionFor(state.aircraftId);
+    const request = { id: ++nextRedesignId, baseDefinition,
+      definition: configurationDefinition(baseDefinition), values: { ...state.values } };
+    activeRedesign = { request, started: performance.now() };
+    redesignWorker ??= createRedesignWorker();
+    redesignWorker.postMessage(request);
+  } catch {
+    failRedesign();
+    return;
+  }
+  renderLevers();
+}
+
 function requestCalculationFrame(): void {
   if (!calculationFrame) calculationFrame = requestAnimationFrame(finishPendingCalculation);
 }
@@ -192,7 +277,14 @@ function finishPendingCalculation(): void {
   const leverCommitted = commitReleasedLever();
   if (!configurationPending && !leverCommitted) return;
   configurationPending = false;
-  run();
+  waitingForRedesignFrame = false;
+  if (activeRedesign) discardRedesign();
+  if (state.mode === "redesign") startRedesign();
+  else {
+    updateRedesignStatus("idle");
+    run();
+    if (document.body.classList.contains("method-mode")) renderCurrentMethod();
+  }
 }
 /** Все завершённые изменения кадра считаются вместе по последнему состоянию. */
 function schedule(): void {
@@ -200,11 +292,14 @@ function schedule(): void {
   requestCalculationFrame();
 }
 const timing = { compute: 0, scene: 0, panels: 0, geometryBuilds: 0, updates: 0, numbersAt: 0, frameAt: 0, renderedUpdate: 0 };
-function run(): void {
+function run(candidate?: ConfigurationResult, started = performance.now()): void {
+  if (!candidate) {
+    const def = configurationDefinition(definitionFor(state.aircraftId));
+    candidate = evaluateConfiguration(def, leversFor(def, state.values), "fixed", baseOf(state.aircraftId));
+  }
+  applyConfiguration(candidate);
+  timing.compute = performance.now() - started;
   let t = performance.now();
-  applyConfiguration();
-  timing.compute = performance.now() - t;
-  t = performance.now();
   buildScene();
   timing.scene = performance.now() - t;
   t = performance.now();
@@ -310,11 +405,12 @@ function edgeMaterial(): THREE.LineBasicMaterial {
 }
 
 function changedParts(): Set<string> {
-  const def = AIRCRAFT[state.aircraftId];
+  const { aircraftId, values, mode } = accepted;
+  const def = AIRCRAFT[aircraftId];
   const out = new Set<string>();
-  for (const c of CONTROLS) if (isChanged(c, def, state.values[c.id])) c.parts.forEach((p) => out.add(p));
+  for (const c of CONTROLS) if (isChanged(c, def, values[c.id])) c.parts.forEach((p) => out.add(p));
   // Перепроектирование меняет всё, что масштабируется под MTOW.
-  if (state.mode === "redesign" && result.ev.definition.weights.mtowKg !== AIRCRAFT[state.aircraftId].weights.mtowKg)
+  if (mode === "redesign" && result.ev.definition.weights.mtowKg !== def.weights.mtowKg)
     ["wing.box", "wing.highLift", "htail", "vtail", "engines", "nacelles"].forEach((p) => out.add(p));
   return out;
 }
@@ -507,7 +603,7 @@ function buildScene(repaint = false): void {
 
   const previousComposites = new Set([...tint].filter(([, color]) => color === "composite").map(([id]) => id));
   tint.clear();
-  for (const [ctrl, part] of Object.entries(COMPOSITE_PARTS)) if (state.values[ctrl]) tint.set(part, "composite");
+  for (const [ctrl, part] of Object.entries(COMPOSITE_PARTS)) if (accepted.values[ctrl]) tint.set(part, "composite");
   for (const [part, severity] of constraintTints(ev.constraints)) tint.set(part, severity);
   for (const part of model!.parts.values()) {
     if (rebuild) {
@@ -1151,10 +1247,15 @@ function applyScenario(id: string | null): void {
   schedule();
 }
 
-function syncHeader(): void {
-  const nameNow = AIRCRAFT[state.aircraftId].shortName ?? aircraftLabel(state.aircraftId);
+function syncAircraftTitle(): void {
+  const id = accepted?.aircraftId ?? state.aircraftId;
+  const nameNow = AIRCRAFT[id].shortName ?? aircraftLabel(id);
   document.querySelector(".brand h1")!.textContent = `${nameNow} в разборе`;
   document.title = `${nameNow} в разборе`;
+}
+
+function syncHeader(): void {
+  syncAircraftTitle();
   syncPickers();
   for (const o of document.querySelectorAll<HTMLButtonElement>("[data-mode]")) o.setAttribute("aria-checked", String(o.dataset.mode === state.mode));
   const select = $("cabin-layout") as HTMLSelectElement;
@@ -1190,7 +1291,7 @@ function syncHeader(): void {
 
 function controlDisplay(c: Control, def: AircraftDefinition) {
   const v = state.values[c.id];
-  const limitedRaise = c.kind === "range" && c.id === "raise" && raiseLimit <= c.max;
+  const limitedRaise = c.kind === "range" && c.id === "raise" && state.aircraftId === accepted?.aircraftId && raiseLimit <= c.max;
   const disabled = (c.id === "mach" && state.values.lrc === true) || (limitedRaise && raiseLimit <= 0);
   const changed = isChanged(c, def, v) && !(c.id === "mach" && disabled);
   const hint = limitedRaise
@@ -1444,16 +1545,18 @@ function renderLevers(): void {
   leversBuilt = contentKey;
   box.innerHTML = list.map((c) => controlRow(c, def)).join("");
   box.scrollTop = 0;
+  const aircraftId = state.aircraftId;
   for (const input of box.querySelectorAll<HTMLInputElement>("input[data-ctrl]")) {
     const c = CONTROLS.find((x) => x.id === input.dataset.ctrl)!;
+    const isCurrentInput = () => input.isConnected && state.aircraftId === aircraftId;
     if (c.kind === "toggle") {
       input.addEventListener("change", () => {
-        if (input.isConnected && commitLeverValue(c.id, input.checked)) schedule();
+        if (isCurrentInput() && commitLeverValue(c.id, input.checked)) schedule();
       });
       continue;
     }
     const changeRange = () => {
-      if (!input.isConnected || input.disabled) return;
+      if (!isCurrentInput() || input.disabled) return;
       const drag = leverDrag?.input === input ? leverDrag : null;
       if (drag?.discarded) {
         input.value = String(state.values[c.id]);
@@ -1612,7 +1715,8 @@ function renderMetrics(): void {
 const livePassports = new Map<string, Passport>();
 const passportRequests = new Map<string, number>();
 function renderPassport(): void {
-  const icao = presetFor(state.aircraftId)?.icao;
+  const { aircraftId, layoutId } = accepted;
+  const icao = presetFor(aircraftId)?.icao;
   if (!icao) return;
   const details = $<HTMLDetailsElement>("aircraft-passport");
   const source = $<HTMLAnchorElement>("passport-source");
@@ -1622,7 +1726,7 @@ function renderPassport(): void {
   const facts = live ?? savedPassports[icao];
   $("passport-status").textContent = live ? "" : facts ? ` · копия от ${passportSnapshotDate}` : " · данные недоступны";
   const rows = facts ? passportRows(facts) : [];
-  if (layoutFor(state.aircraftId, state.layoutId)) {
+  if (layoutFor(aircraftId, layoutId)) {
     rows.unshift({ label: "Выбранный салон (3D и расчёт)", value: `${result.ev.seats} мест` });
   }
   $("passport-body").replaceChildren(...rows.flatMap(({ label, value }) => {
@@ -1636,7 +1740,7 @@ function renderPassport(): void {
   passportRequests.set(icao, Date.now() + 60_000);
   void fetchPassport(icao).then(passport => {
     livePassports.set(icao, passport);
-    if (presetFor(state.aircraftId)?.icao === icao) renderPassport();
+    if (presetFor(accepted.aircraftId)?.icao === icao) renderPassport();
   }).catch(() => { /* Keep the dated FlightCost copy visible if the service is unavailable. */ });
 }
 $("aircraft-passport").addEventListener("toggle", renderPassport);
@@ -2056,7 +2160,7 @@ function renderDetail(): void {
     <div class="detail-main">
     <dl>
       <dt>Масса</dt><dd>${fmtKg(n.kg)}</dd>
-      ${Math.abs(n.kg - baseKg) > 0.5 ? `<dt>У ${aircraftLabel(state.aircraftId)}</dt><dd>${fmtKg(baseKg)}</dd>` : ""}
+      ${Math.abs(n.kg - baseKg) > 0.5 ? `<dt>У ${aircraftLabel(accepted.aircraftId)}</dt><dd>${fmtKg(baseKg)}</dd>` : ""}
       <dt>Доля пустого снаряжённого</dt><dd>${nf((n.kg / masses.oewKg) * 100, 1)}%</dd>
       ${factor !== undefined ? `<dt>Оценка по формуле</dt><dd>${fmtKg(n.rawKg)}</dd><dt>Поправка по аналогу</dt><dd>×${nf(factor, 2)}</dd>` : ""}
     </dl>
@@ -2147,7 +2251,7 @@ function engineExplainer(): string {
       <dt>Тепловой КПД η<sub>th</sub></dt><dd>${nf(et, 3)}</dd>
       <dt>Перед турбиной</dt><dd>${nf(e.cycle.t4K)} К, охлаждение ${nf(e.cycle.coolingFrac * 100, 0)}%</dd>
       <dt>КПД вентилятора / компрессоров / турбин</dt><dd>${nf(e.cycle.fanEff, 3)} / ${nf(e.cycle.compEff, 3)} / ${nf(e.cycle.hptEff, 3)}–${nf(e.cycle.lptEff, 3)}</dd>${e.cycle.gearbox ? "<dt>Привод вентилятора</dt><dd>через редуктор</dd>" : ""}
-      <dt>Расход TSFC к ${aircraftLabel(state.aircraftId)}</dt><dd>${Math.abs(dT) < 0.05 ? "как у базы" : `${dT > 0 ? "+" : "−"}${nf(Math.abs(dT), 1)}%`}</dd>
+      <dt>Расход TSFC к ${aircraftLabel(accepted.aircraftId)}</dt><dd>${Math.abs(dT) < 0.05 ? "как у базы" : `${dT > 0 ? "+" : "−"}${nf(Math.abs(dT), 1)}%`}</dd>
     </dl>
   </div>`;
 }
@@ -2225,7 +2329,7 @@ $("cabin-layout").addEventListener("change", (event) => {
 });
 
 function renderFlightCostRoute(): void {
-  const visible = !!routeModelFor(state.aircraftId) && !state.flightCostError;
+  const visible = !!routeModelFor(accepted.aircraftId) && !accepted.flightCostError;
   $("fc-route").hidden = !visible;
   if (!visible || !result) return;
   const percent = Number(($("fc-load") as HTMLInputElement).value);
@@ -2245,10 +2349,11 @@ $("fc-load").addEventListener("input", renderFlightCostRoute);
 
 function currentFlightCostDesign() {
   finishPendingCalculation();
-  if (!result || state.flightCostError || !presetFor(state.aircraftId)) return null;
+  const { aircraftId, layoutId, mode, values, flightCostError } = accepted;
+  if (state.busy || flightCostError || !presetFor(aircraftId)) return null;
   const d = result.ev.definition;
   const fuelDensity = contextFor(d).fuelDensityKgL;
-  return flightCostDesign(d, result.ev.oewKg, state.values, state.mode, state.aircraftId, state.layoutId, fuelDensity);
+  return flightCostDesign(d, result.ev.oewKg, values, mode, aircraftId, layoutId, fuelDensity);
 }
 $("fc-copy").addEventListener("click", async () => {
   const design = currentFlightCostDesign();
@@ -2280,7 +2385,9 @@ window.addEventListener("message", (event: MessageEvent) => {
 
 for (const b of document.querySelectorAll<HTMLButtonElement>("[data-mode]")) {
   b.addEventListener("click", () => {
-    state.mode = b.dataset.mode as Mode;
+    const mode = b.dataset.mode as Mode;
+    if (state.mode === mode) return;
+    state.mode = mode;
     syncHeader();
     schedule();
   });
@@ -2352,18 +2459,27 @@ function route(): void {
   $("nav-method").toggleAttribute("aria-current", method);
   if (method) {
     finishPendingCalculation();
-    if (!$("method").dataset.ready || $("method").dataset.for !== resultKey()) {
-      $("method").innerHTML = renderMethod(result.ev, `${aircraftLabel(state.aircraftId)}${result.levers.length || state.mode === "redesign" ? " с рычагами" : ""}`);
-      $("method").dataset.ready = "1";
-      $("method").dataset.for = resultKey();
+    renderCurrentMethod(true);
+    if (waitingForRedesignFrame) {
+      waitingForRedesignFrame = false;
+      updateRedesignStatus("idle");
     }
-    const target = h.length > 1 && h !== "#method" ? document.getElementById(h.slice(1)) : null;
-    if (target) target.scrollIntoView({ block: "start" });
-    else $("method").scrollTop = 0;
   } else resize();
 }
-function resultKey(): string {
-  return JSON.stringify([state.aircraftId, state.layoutId, state.mode, state.values]);
+
+function renderCurrentMethod(resetScroll = false): void {
+  const method = $("method");
+  const { aircraftId, layoutId, mode, values } = accepted;
+  const key = JSON.stringify([aircraftId, layoutId, mode, values]);
+  if (method.dataset.for !== key) {
+    method.innerHTML = renderMethod(result.ev, `${aircraftLabel(aircraftId)}${result.levers.length || mode === "redesign" ? " с рычагами" : ""}`);
+    method.dataset.ready = "1";
+    method.dataset.for = key;
+  }
+  const hash = location.hash;
+  const target = hash.length > 1 && hash !== "#method" ? document.getElementById(hash.slice(1)) : null;
+  if (target) target.scrollIntoView({ block: "start" });
+  else if (resetScroll) method.scrollTop = 0;
 }
 window.addEventListener("hashchange", route);
 
@@ -2509,6 +2625,10 @@ function recordRenderedUpdate(): void {
   timing.frameAt = performance.now();
   timing.renderedUpdate = timing.updates;
   if (timing.updates === 1) performance.mark("oac:first-aircraft-frame");
+  if (waitingForRedesignFrame) {
+    waitingForRedesignFrame = false;
+    updateRedesignStatus("idle");
+  }
 }
 
 if (cardPreview) {

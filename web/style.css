@@ -98,9 +98,10 @@ body {
   color: var(--ink);
   display: grid;
   grid-template-columns: 280px minmax(0, 1fr) 328px;
-  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(0, 1fr);
   grid-template-areas:
     "bar bar bar"
+    "feedback feedback feedback"
     "scen scen scen"
     "left view right";
   overflow: hidden;
@@ -733,21 +734,43 @@ body.busy .constraints {
   opacity: 0.45;
   transition: opacity 0.15s;
 }
-.busy-note {
-  position: absolute;
-  top: 100px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 2;
+.redesign-feedback {
+  grid-area: feedback;
   background: var(--panel);
-  border: 1px solid var(--panel-edge);
-  border-radius: 999px;
-  padding: 4px 12px;
-  font-size: 13px;
-  display: none;
 }
-body.busy .busy-note {
+#redesign-progress {
+  height: 3px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--accent) 25%, var(--panel-edge));
+}
+#redesign-progress::before {
+  content: "";
   display: block;
+  width: 40%;
+  height: 100%;
+  background: var(--accent);
+  animation: redesign-sweep 1.15s ease-in-out infinite;
+}
+@keyframes redesign-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+#redesign-status:not(:empty) {
+  padding: 3px 12px 4px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  text-align: center;
+  box-shadow: inset 0 -1px var(--panel-edge);
+}
+#redesign-status[data-state="error"]:not(:empty) {
+  box-shadow: inset 0 -2px var(--bad);
+}
+@media (prefers-reduced-motion: reduce) {
+  #redesign-progress::before {
+    width: 100%;
+    animation: none;
+  }
 }
 
 .drag-head {
@@ -969,7 +992,7 @@ body.method-mode .scenario-bar {
 }
 .method {
   grid-column: 1 / -1;
-  grid-row: 2 / -1;
+  grid-row: feedback-end / -1;
   overflow-y: auto;
   display: grid;
   grid-template-columns: 220px minmax(0, 820px);
@@ -1369,8 +1392,8 @@ body.method-mode .scenario-bar {
     height: auto;
     min-height: 100%;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto minmax(520px, 72svh) auto auto;
-    grid-template-areas: "bar" "scen" "view" "right" "left";
+    grid-template-rows: auto auto auto minmax(520px, 72svh) auto auto;
+    grid-template-areas: "bar" "feedback" "scen" "view" "right" "left";
     overflow: auto;
   }
   .method {
@@ -2259,7 +2282,7 @@ button.kpi-tile {
 .mobile-actions, .mobile-sheet, .mobile-lever-effect { display: none; }
 .constraint-lever { font: inherit; color: var(--ink); background: transparent; border: 1px solid var(--panel-edge); border-radius: 6px; padding: 6px 9px; margin: 5px 5px 0 0; cursor: pointer; }
 @media (max-width: 980px), (max-width: 1100px) and (pointer: coarse) {
-  body:not(.method-mode) { height: auto; min-height: 100%; grid-template-columns: minmax(0,1fr); grid-template-rows: auto auto minmax(360px, 72svh) auto auto; grid-template-areas: "bar" "scen" "view" "right" "left"; overflow-x: hidden; overflow-y: auto; }
+  body:not(.method-mode) { height: auto; min-height: 100%; grid-template-columns: minmax(0,1fr); grid-template-rows: auto auto auto minmax(360px, 72svh) auto auto; grid-template-areas: "bar" "feedback" "scen" "view" "right" "left"; overflow-x: hidden; overflow-y: auto; }
   .bar, .bar-controls { flex-wrap: wrap; min-width: 0; }
   .mobile-actions { display: flex; justify-content: space-between; position: fixed; z-index: 35; left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom)); pointer-events: none; }
   .mobile-actions button, .mobile-sheet-head button { pointer-events: auto; min-width: 44px; min-height: 44px; padding: 8px 14px; border: 1px solid var(--panel-edge); border-radius: 8px; background: var(--panel); color: var(--ink); font: inherit; font-weight: 600; box-shadow: 0 2px 12px #0005; }
@@ -2308,7 +2331,7 @@ body.method-mode .mobile-actions, body.method-mode .mobile-sheet { display: none
   body:not(.method-mode) .model-picker { width: 44px; height: 44px; }
   body:not(.method-mode) .mobile-options { display: block; order: 3; min-height: 36px; color: var(--ink); background: transparent; border: 1px solid var(--panel-edge); border-radius: 6px; font: inherit; padding: 4px 8px; }
   body:not(.method-mode):not(.mobile-options-open) .scenario-bar { display: none; }
-  body:not(.method-mode) { grid-template-rows: auto auto minmax(360px, calc(100svh - 105px)) auto auto; }
+  body:not(.method-mode) { grid-template-rows: auto auto auto minmax(360px, calc(100svh - 105px)) auto auto; }
 }
 @media (max-width: 980px), (max-width: 1100px) and (pointer: coarse) {
   body:not(.method-mode).mobile-options-open .theme-toggle { display: inline-block; min-height: 44px; }
@@ -2322,8 +2345,8 @@ body.method-mode .mobile-actions, body.method-mode .mobile-sheet { display: none
   body:not(.method-mode):not(.aircraft-preview body) {
     height: 100dvh; min-height: 0; overflow: hidden;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-    grid-template-areas: "bar" "view";
+    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-areas: "bar" "feedback" "view";
   }
   body:not(.method-mode) > .panel { display: none; }
   body:not(.method-mode) #viewport { min-height: 0; }
