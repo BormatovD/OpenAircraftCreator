@@ -22,7 +22,7 @@ import { COMBUSTORS } from "./scene/combustor.ts";
 import { engineDiagram } from "./engineDiagram.ts";
 import { applyReverserMotion, coreRadiusFor, lptStagesFor, nacelleStyleFor, type Spool } from "./scene/shapes.ts";
 import { scenarioFamily, CONTROLS, type Control, type Mode, SCENARIOS, type Values, controlsFor, defaults, isChanged, leversFor } from "./controls.ts";
-import { type AircraftModel, type Family, FAMILY, buildAircraft, installedGroundClearance, installationLimits, partCenter } from "./scene/aircraft.ts";
+import { type AircraftModel, type Family, type Part, FAMILY, aircraftGeometryKey, buildAircraft, installedGroundClearance, installationLimits, partCenter } from "./scene/aircraft.ts";
 import { applyGearBracePose } from "./scene/landingGear.ts";
 import { applyGearBayPose, gearLegTravel } from "./scene/gearBay.ts";
 import { applyHighLiftHinge, type HighLiftHinge } from "./scene/highLiftHinge.ts";
@@ -30,9 +30,11 @@ import { Environment, PHASES, type Phase } from "./scene/environment.ts";
 import { LIVERIES, NO_LIVERY, PLAIN_FIN, finLiveryTexture, liveryById } from "./scene/livery.ts";
 import { fuselageTexture, htailTexture, wingTexture } from "./scene/textures.ts";
 import { finishForTone, technicalRelief, TECHNICAL_RELIEF_SCALE_M } from "./scene/technicalFinish.ts";
-import { FRA_BCN_NM, flightCostRoute } from "../src/integration/flightcostRoute.ts";
+import { FRA_BCN_NM, flightCostRouteAtLoad } from "../src/integration/flightcostRoute.ts";
 import { FC_ORIGIN, FC_PROTOCOL, FC_VERSION, PRESETS, flightCostDesign, layoutFor, presetFor, resolveFlightCostAircraft, withCabinLayout, routeModelFor } from "../src/integration/flightcost.ts";
 import { SELECTED_EXPLODE_FRACTION, fitAircraftFrame, meshFramePoints, type SceneFrameArea } from "./scene/framing.ts";
+
+performance.mark("oac:module-ready");
 
 const FAMILY_LABEL: Record<Family, string> = {
   structure: "Конструкция",
@@ -179,50 +181,47 @@ function applyConfiguration(): void {
   accepted = configurationState();
 }
 
-let pending = 0;
-let frame = 0;
+let calculationFrame = 0;
+let configurationPending = false;
+function requestCalculationFrame(): void {
+  if (!calculationFrame) calculationFrame = requestAnimationFrame(finishPendingCalculation);
+}
 function finishPendingCalculation(): void {
-  if (!frame && !pending) return;
-  cancelAnimationFrame(frame);
-  clearTimeout(pending);
+  cancelAnimationFrame(calculationFrame);
+  calculationFrame = 0;
+  const leverCommitted = commitReleasedLever();
+  if (!configurationPending && !leverCommitted) return;
+  configurationPending = false;
   run();
 }
-/** Режим «та же геометрия» считается за кадр; перепроектирование — после паузы в движении ползунка. */
+/** Все завершённые изменения кадра считаются вместе по последнему состоянию. */
 function schedule(): void {
-  cancelAnimationFrame(frame);
-  clearTimeout(pending);
-  if (state.mode === "fixed") {
-    frame = requestAnimationFrame(run);
-  } else {
-    state.busy = true;
-    document.body.classList.add("busy");
-    pending = window.setTimeout(run, 160);
-  }
+  configurationPending = true;
+  requestCalculationFrame();
 }
-const timing = { compute: 0, scene: 0, panels: 0 };
+const timing = { compute: 0, scene: 0, panels: 0, geometryBuilds: 0, updates: 0, numbersAt: 0, frameAt: 0, renderedUpdate: 0 };
 function run(): void {
   let t = performance.now();
-  frame = 0;
-  pending = 0;
   applyConfiguration();
   timing.compute = performance.now() - t;
   t = performance.now();
-  state.busy = false;
-  document.body.classList.remove("busy");
   buildScene();
   timing.scene = performance.now() - t;
   t = performance.now();
-  if (cardPreview) return;
-  renderMetrics();
-  renderFlightCostRoute();
-  renderPassport();
-  renderPayloadRange();
-  renderDrag();
-  renderThrust();
-  renderTakeoffLanding();
-  renderConstraints();
-  renderLevers();
-  timing.panels = performance.now() - t;
+  if (!cardPreview) {
+    renderMetrics();
+    renderFlightCostRoute();
+    renderPassport();
+    renderPayloadRange();
+    renderDrag();
+    renderThrust();
+    renderTakeoffLanding();
+    renderConstraints();
+    renderLevers();
+  }
+  timing.numbersAt = performance.now();
+  timing.panels = timing.numbersAt - t;
+  timing.updates++;
 }
 
 // ——— Сцена ———
@@ -273,6 +272,8 @@ scene.add(sun);
 const env = new Environment(scene);
 env.setPhase(state.phase);
 let model: AircraftModel | null = null;
+let geometryKey = "";
+let sceneEdges: THREE.LineBasicMaterial;
 const callouts = new Map<string, { el: HTMLDivElement; obj: CSS2DObject; line: THREE.Line; want?: boolean; priority?: number }>();
 /** Подкраска агрегата: композит или нарушенное ограничение. */
 const tint = new Map<string, "composite" | "warn" | "bad">();
@@ -318,164 +319,222 @@ function changedParts(): Set<string> {
   return out;
 }
 
-/** Освобождает видеопамять старой модели — при движении ползунка сцена пересобирается десятки раз. */
-function disposeModel(m: AircraftModel): void {
-  m.root.traverse((o) => {
-    if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments || o instanceof THREE.Line) {
-      o.geometry.dispose();
-      const mat = o.material as THREE.Material | THREE.Material[];
-      for (const x of Array.isArray(mat) ? mat : [mat]) {
-        const map = (x as THREE.MeshStandardMaterial).map;
-        if (map && !map.userData.cached) map.dispose();
-        x.dispose();
+/** После замены модели освобождаем только буферы, которых больше нет в сцене. */
+function disposeModel(previous: AircraftModel, next: AircraftModel): void {
+  const retained = new Set<THREE.BufferGeometry>();
+  next.root.traverse((o) => {
+    if (o instanceof THREE.Mesh) retained.add(o.geometry);
+  });
+  const materials = new Set<THREE.Material>();
+  previous.root.traverse((o) => {
+    if (!(o instanceof THREE.Mesh || o instanceof THREE.Line)) return;
+    if (!retained.has(o.geometry)) o.geometry.dispose();
+    const mat = o.material as THREE.Material | THREE.Material[];
+    for (const material of Array.isArray(mat) ? mat : [mat]) {
+      if (material !== selectEdgeMat && material !== sceneEdges) materials.add(material);
+    }
+  });
+  for (const material of materials) {
+    const map = (material as THREE.MeshStandardMaterial).map;
+    if (map && !map.userData.cached) map.dispose();
+    material.dispose();
+  }
+  sceneEdges.dispose();
+}
+
+function paintPart(part: Part): void {
+  const { ev } = result;
+  const mat = materialFor(part.family, !!part.ghost, tint.get(part.id));
+  const toned = new Map<string, THREE.MeshStandardMaterial>();
+  part.group.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    const tone = o.userData.tone as string | null;
+    // Детали двигателя красятся по валам: НД, ВД, камера сгорания; кожух — цветом группы.
+    if (o.geometry.userData.bellyPaint) {
+      o.material = mat.clone();
+    } else if (tone === "casing") {
+      if (!toned.has(tone)) {
+        const m = mat.clone();
+        m.transparent = true;
+        m.opacity = 0.45;
+        m.depthWrite = false;
+        toned.set(tone, m);
       }
+      o.material = toned.get(tone)!;
+    } else if (tone) {
+      if (!toned.has(tone)) {
+        const m = mat.clone();
+        const light = LIGHTS[tone];
+        m.color = new THREE.Color(light ?? css(`--${tone}`));
+        // Корпус топливного бака остаётся полупрозрачным, но его насосы, шпангоуты
+        // и магистрали должны быть видны внутри во время инженерного разбора.
+        if (part.ghost && tone.startsWith("detail")) {
+          m.opacity = 0.88;
+          m.transparent = true;
+          m.depthWrite = false;
+        }
+        if (tone === "hot") m.emissive = new THREE.Color(css("--hot"));
+        if (light) {
+          m.emissive = new THREE.Color(light);
+          m.emissiveIntensity = 1;
+          m.map = null;
+        }
+        // Техническая микрофактура только на внутреннем оборудовании. Карты
+        // переиспользуются между перестроениями сцены и не меняют геометрию.
+        const finish = finishForTone(tone);
+        if (finish) {
+          m.bumpMap = technicalRelief(finish);
+          m.bumpScale = TECHNICAL_RELIEF_SCALE_M;
+          m.roughness = tone === "detailSteel" ? .42 : tone === "detailPanel" ? .58 : .65;
+          m.metalness = tone === "detailSteel" ? .55 : tone === "detailPanel" ? .33 : .20;
+        }
+        if (tone === "gearRubber") {
+          m.roughness = .92;
+          m.metalness = .02;
+        }
+        if (tone === "glassFrame") {
+          // Одинаковая яркость на передних и боковых стёклах даже при разных нормалях.
+          m.metalness = 0.04;
+          m.roughness = 0.88;
+        }
+        if (tone === "glass") {
+          m.roughness = 0.15;
+          m.metalness = 0.6;
+        }
+        toned.set(tone, m);
+      }
+      o.material = toned.get(tone)!;
+    } else o.material = mat;
+  });
+  // Детали из чертежей AC — текстурами поверх формы.
+  const detail: Record<string, () => THREE.Texture> = {
+    fuselage: () => cachedTexture(`fus|${ev.definition.id}|${ev.definition.fuselage.lengthM}|${ev.definition.fuselage.heightM}|${ev.definition.cabinLayout?.id ?? ""}|none`, () => fuselageTexture(ev.definition)),
+    "wing.box": () => cachedTexture(`wing|${ev.definition.shapeSet ?? "a320"}`, wingTexture),
+    "wing.highLift": () => cachedTexture(`wing|${ev.definition.shapeSet ?? "a320"}`, wingTexture),
+    htail: () => cachedTexture(`htail|${ev.definition.shapeSet ?? "a320"}`, htailTexture),
+    vtail: () => cachedTexture(`fin|${ev.definition.shapeSet ?? "a320"}|${ev.definition.vtail.areaM2}|${ev.definition.vtail.spanM}|plain`, () => finLiveryTexture(PLAIN_FIN, model!.finXY)),
+  };
+  if (detail[part.id]) {
+    const tex = detail[part.id]();
+    part.group.traverse((o) => {
+      if (o instanceof THREE.Mesh) {
+        const m = o.material as THREE.MeshStandardMaterial;
+        if (!m.map && !o.userData.tone && !o.geometry.userData.bellyPaint) {
+          m.map = tex;
+          m.needsUpdate = true;
+        }
+      }
+    });
+  }
+  // Исходная прозрачность — чтобы режим «стекла» можно было снять.
+  part.group.traverse((o) => {
+    if (o instanceof THREE.Mesh) {
+      const m = o.material as THREE.MeshStandardMaterial;
+      if (!m.userData.base) m.userData.base = { opacity: m.opacity, transparent: m.transparent, depthWrite: m.depthWrite };
     }
   });
 }
 
-function buildScene(): void {
-  if (model) {
-    scene.remove(model.root);
-    disposeModel(model);
-  }
-  for (const { obj } of callouts.values()) obj.removeFromParent();
-  callouts.clear();
-
+function updateCallouts(harnessChanged: boolean): void {
   const { ev, base } = result;
-  const masses = ev.masses;
-  const baseHarness = baseOf("a320ceo").masses.byId.get("electrical.harness")!.kg;
-  model = buildAircraft(ev.definition, { harnessShare: masses.byId.get("electrical.harness")!.kg / baseHarness });
-  scene.add(model.root);
+  for (const part of model!.parts.values()) {
+    const node = ev.masses.byId.get(part.id);
+    let callout = callouts.get(part.id);
+    if (!node || node.kg < 1) {
+      if (callout) {
+        callout.obj.removeFromParent();
+        callout.line.removeFromParent();
+        callout.line.geometry.dispose();
+        callouts.delete(part.id);
+      }
+      continue;
+    }
+    if (!callout) {
+      const el = document.createElement("div");
+      el.className = "callout";
+      el.style.setProperty("--fam", css(`--${part.family}`));
+      el.addEventListener("click", (event) => {
+        event.stopPropagation();
+        select(part.id);
+      });
+      const obj = new CSS2DObject(el);
+      const line = new THREE.Line(new THREE.BufferGeometry(), sceneEdges);
+      part.group.add(obj, line);
+      callout = { el, obj, line };
+      callouts.set(part.id, callout);
+    }
+    const geometry = callout.line.geometry;
+    if (!geometry.getAttribute("position") || (harnessChanged && part.id === "electrical.harness")) {
+      // A callout's old line must not participate in the part's bounds.
+      callout.line.removeFromParent();
+      const center = partCenter(part);
+      callout.obj.position.copy(center).add(part.labelOffset);
+      geometry.setFromPoints([center, callout.obj.position]);
+      geometry.computeBoundingSphere();
+      part.group.add(callout.line);
+    }
+    const d = fmtDeltaKg(node.kg - (base.masses.byId.get(part.id)?.kg ?? node.kg));
+    const text = `<b>${node.label}</b><span>${fmtKg(node.kg)}${d ? ` <em class="${d.startsWith("−") ? "good" : "bad"}">${d}</em>` : ""}${node.ata ? `   ATA ${node.ata}` : ""}</span>`;
+    if (callout.el.innerHTML !== text) callout.el.innerHTML = text;
+  }
+}
 
+function buildScene(repaint = false): void {
+  const { ev } = result;
+  const key = aircraftGeometryKey(ev.definition);
+  const baseHarness = baseOf("a320ceo").masses.byId.get("electrical.harness")!.kg;
+  const harnessShare = ev.masses.byId.get("electrical.harness")!.kg / baseHarness;
+  const previous = model;
+  const rebuild = !previous || key !== geometryKey || repaint;
+  let harnessChanged = false;
+  if (rebuild) {
+    clearTimeout(edgesTimer);
+    const next = buildAircraft(ev.definition, { harnessShare, previous: previous ?? undefined });
+    for (const { obj } of callouts.values()) obj.removeFromParent();
+    callouts.clear();
+    if (previous) {
+      scene.remove(previous.root);
+      disposeModel(previous, next);
+    }
+    model = next;
+    geometryKey = key;
+    scene.add(next.root);
+    sceneEdges = edgeMaterial();
+    timing.geometryBuilds++;
+  } else {
+    harnessChanged = previous.updateHarness(harnessShare);
+  }
+
+  const previousComposites = new Set([...tint].filter(([, color]) => color === "composite").map(([id]) => id));
   tint.clear();
   for (const [ctrl, part] of Object.entries(COMPOSITE_PARTS)) if (state.values[ctrl]) tint.set(part, "composite");
   for (const [part, severity] of constraintTints(ev.constraints)) tint.set(part, severity);
-
-  const edgeMat = edgeMaterial();
-  for (const part of model.parts.values()) {
-    const mat = materialFor(part.family, !!part.ghost, tint.get(part.id));
-    const toned = new Map<string, THREE.MeshStandardMaterial>();
-    part.group.traverse((o) => {
-      if (!(o instanceof THREE.Mesh)) return;
-      const tone = o.userData.tone as string | null;
-      // Детали двигателя красятся по валам: НД, ВД, камера сгорания; кожух — цветом группы.
-      if (o.geometry.userData.bellyPaint) {
-        o.material = mat.clone();
-      } else if (tone === "casing") {
-        if (!toned.has(tone)) {
-          const m = mat.clone();
-          m.transparent = true;
-          m.opacity = 0.45;
-          m.depthWrite = false;
-          toned.set(tone, m);
-        }
-        o.material = toned.get(tone)!;
-      } else if (tone) {
-        if (!toned.has(tone)) {
-          const m = mat.clone();
-          const light = LIGHTS[tone];
-          m.color = new THREE.Color(light ?? css(`--${tone}`));
-          // Корпус топливного бака остаётся полупрозрачным, но его насосы, шпангоуты
-          // и магистрали должны быть видны внутри во время инженерного разбора.
-          if (part.ghost && tone.startsWith("detail")) {
-            m.opacity = 0.88;
-            m.transparent = true;
-            m.depthWrite = false;
-          }
-          if (tone === "hot") m.emissive = new THREE.Color(css("--hot"));
-          if (light) {
-            m.emissive = new THREE.Color(light);
-            m.emissiveIntensity = 1;
-            m.map = null;
-          }
-          // Техническая микрофактура только на внутреннем оборудовании. Карты
-          // переиспользуются между перестроениями сцены и не меняют геометрию.
-          const finish = finishForTone(tone);
-          if (finish) {
-            m.bumpMap = technicalRelief(finish);
-            m.bumpScale = TECHNICAL_RELIEF_SCALE_M;
-            m.roughness = tone === "detailSteel" ? .42 : tone === "detailPanel" ? .58 : .65;
-            m.metalness = tone === "detailSteel" ? .55 : tone === "detailPanel" ? .33 : .20;
-          }
-          if (tone === "gearRubber") {
-            m.roughness = .92;
-            m.metalness = .02;
-          }
-          if (tone === "glassFrame") {
-            // Одинаковая яркость на передних и боковых стёклах даже при разных нормалях.
-            m.metalness = 0.04;
-            m.roughness = 0.88;
-          }
-          if (tone === "glass") {
-            m.roughness = 0.15;
-            m.metalness = 0.6;
-          }
-          toned.set(tone, m);
-        }
-        o.material = toned.get(tone)!;
-      } else o.material = mat;
-    });
-    // Детали из чертежей AC — текстурами поверх формы.
-    const detail: Record<string, () => THREE.Texture> = {
-      fuselage: () => cachedTexture(`fus|${ev.definition.id}|${ev.definition.fuselage.lengthM}|${ev.definition.fuselage.heightM}|${ev.definition.cabinLayout?.id ?? ""}|none`, () => fuselageTexture(ev.definition)),
-      "wing.box": () => cachedTexture(`wing|${ev.definition.shapeSet ?? "a320"}`, wingTexture),
-      "wing.highLift": () => cachedTexture(`wing|${ev.definition.shapeSet ?? "a320"}`, wingTexture),
-      htail: () => cachedTexture(`htail|${ev.definition.shapeSet ?? "a320"}`, htailTexture),
-      vtail: () => cachedTexture(`fin|${ev.definition.shapeSet ?? "a320"}|${ev.definition.vtail.areaM2}|${ev.definition.vtail.spanM}|plain`, () => finLiveryTexture(PLAIN_FIN, model!.finXY)),
-    };
-    if (detail[part.id]) {
-      const tex = detail[part.id]();
+  for (const part of model!.parts.values()) {
+    if (rebuild) {
+      paintPart(part);
+    } else if (previousComposites.has(part.id) !== (tint.get(part.id) === "composite")) {
+      const previousMaterials = new Set<THREE.Material>();
       part.group.traverse((o) => {
-        if (o instanceof THREE.Mesh) {
-          const m = o.material as THREE.MeshStandardMaterial;
-          if (!m.map && !o.userData.tone && !o.geometry.userData.bellyPaint) {
-            m.map = tex;
-            m.needsUpdate = true;
-          }
-        }
+        if (o instanceof THREE.Mesh) previousMaterials.add(o.material as THREE.Material);
       });
+      paintPart(part);
+      for (const material of previousMaterials) material.dispose();
     }
-    // Исходная прозрачность — чтобы режим «стекла» можно было снять.
-    part.group.traverse((o) => {
-      if (o instanceof THREE.Mesh) {
-        const m = o.material as THREE.MeshStandardMaterial;
-        if (!m.userData.base) m.userData.base = { opacity: m.opacity, transparent: m.transparent, depthWrite: m.depthWrite };
-      }
-    });
-    const node = masses.byId.get(part.id);
-    if (cardPreview || !node || node.kg < 1) continue;
-    const center = partCenter(part);
-    const labelPos = center.clone().add(part.labelOffset);
-    const el = document.createElement("div");
-    el.className = "callout";
-    el.style.setProperty("--fam", css(`--${part.family}`));
-    const d = fmtDeltaKg(node.kg - (base.masses.byId.get(part.id)?.kg ?? node.kg));
-    el.innerHTML = `<b>${node.label}</b><span>${fmtKg(node.kg)}${d ? ` <em class="${d.startsWith("−") ? "good" : "bad"}">${d}</em>` : ""}${node.ata ? `   ATA ${node.ata}` : ""}</span>`;
-    el.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      select(part.id);
-    });
-    const obj = new CSS2DObject(el);
-    obj.position.copy(labelPos);
-    part.group.add(obj);
-    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([center, labelPos]), edgeMat);
-    part.group.add(line);
-    callouts.set(part.id, { el, obj, line });
   }
 
   if (cardPreview) {
     applyExplode();
     requestCameraFrame();
-    edgeMat.dispose();
     return;
   }
-  applySelection();
+  updateCallouts(harnessChanged);
   renderTree();
-  requestCameraFrame();
-  // Контурные линии — самая дорогая часть сборки сцены; пока тянут ползунок, их не строим.
-  clearTimeout(edgesTimer);
-  const built = model;
-  edgesTimer = window.setTimeout(() => addEdges(built, edgeMat), 220);
+  if (rebuild || (harnessChanged && state.selected === "electrical.harness")) requestCameraFrame();
+  if (rebuild) {
+    const built = model!;
+    const material = sceneEdges;
+    edgesTimer = window.setTimeout(() => addEdges(built, material), 220);
+  }
 }
 
 let edgesTimer = 0;
@@ -1075,6 +1134,7 @@ function renderScenarios(): void {
 $("scenario-text").addEventListener("click", (e) => (e.currentTarget as HTMLElement).classList.toggle("open"));
 
 function applyScenario(id: string | null): void {
+  if (leverDrag) leverDrag.discarded = true;
   state.scenarioId = id;
   const s = SCENARIOS.find((x) => x.id === id);
   if (s) {
@@ -1145,8 +1205,8 @@ function controlRow(c: Control, def: AircraftDefinition): string {
   const hintTitle = hint.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
   if (c.kind === "toggle")
     return `<label class="lever toggle${changed ? " changed" : ""}" data-row="${c.id}">
-      <input type="checkbox" data-ctrl="${c.id}" ${v ? "checked" : ""} />
-      <span class="lever-text"><span class="lever-label">${c.label}</span><span class="lever-hint" title="${hintTitle}">${hint}</span></span>
+      <input id="ctrl-${c.id}" type="checkbox" data-ctrl="${c.id}" ${v ? "checked" : ""} />
+      <span class="lever-text"><span class="lever-label">${c.label}</span><span class="lever-hint" id="hint-${c.id}" title="${hintTitle}">${hint}</span></span>
     </label>`;
   const baseV = c.base(def);
   return `<div class="lever range${changed ? " changed" : ""}" data-row="${c.id}">
@@ -1158,25 +1218,48 @@ function controlRow(c: Control, def: AircraftDefinition): string {
 }
 
 let leversBuilt = "";
-// Touch browsers need not focus a range on pointerdown; keep its native node
-// alive until the gesture ends, independently of document.activeElement.
-let leverDrag: { input: HTMLInputElement; pointerId: number } | null = null;
+let leverDrag: {
+  input: HTMLInputElement;
+  pointerId: number;
+  preview: number | null;
+  released: boolean;
+  discarded: boolean;
+} | null = null;
+let leverKeyboard: HTMLInputElement | null = null;
+const leverAdjustmentKeys = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
+
+function commitLeverValue(id: string, value: number | boolean): boolean {
+  if (state.values[id] === value) return false;
+  state.values = { ...state.values, [id]: value };
+  if (state.scenarioId !== null) {
+    state.scenarioId = null;
+    renderScenarios();
+  }
+  return true;
+}
+
+function commitReleasedLever(): boolean {
+  const drag = leverDrag;
+  if (!drag?.released) return false;
+  leverDrag = null;
+  return !drag.discarded && drag.input.isConnected && drag.preview !== null
+    && commitLeverValue(drag.input.dataset.ctrl!, drag.preview);
+}
+
 $("levers").addEventListener("pointerdown", event => {
-  const input = event.target as HTMLElement;
-  if (input instanceof HTMLInputElement && input.type === "range" && input.dataset.ctrl)
-    leverDrag = { input, pointerId: event.pointerId };
+  const input = event.target;
+  if (!(input instanceof HTMLInputElement) || input.type !== "range" || !input.dataset.ctrl || input.disabled || event.button !== 0) return;
+  if (leverDrag && !leverDrag.released) return;
+  // A second gesture can start before the calculation frame runs.
+  if (commitReleasedLever()) schedule();
+  leverDrag = { input, pointerId: event.pointerId, preview: null, released: false, discarded: false };
 });
 for (const name of ["pointerup", "pointercancel"] as const) window.addEventListener(name, event => {
   const drag = leverDrag;
   if (!drag || drag.pointerId !== event.pointerId) return;
-  requestAnimationFrame(() => {
-    if (leverDrag !== drag) return;
-    // Commit the last input (or restore a rejected configuration) before rebuilding.
-    finishPendingCalculation();
-    leverDrag = null;
-    if (document.activeElement === drag.input) drag.input.blur();
-    renderLevers();
-  });
+  // Native input/change can arrive after pointerup in the same frame.
+  drag.released = true;
+  requestCalculationFrame();
 });
 function updateReverserControl(): void {
   const input = $<HTMLInputElement>("reverser-deployment");
@@ -1337,44 +1420,64 @@ function renderLevers(): void {
   const list = visible.filter((c) => c.group === state.drawerTab && (!sel || c.parts.includes(sel)));
   const contentKey = `${state.aircraftId}|${sel ?? ""}|${state.drawerTab}|${list.map((c) => c.id).join()}`;
   const box = $("levers");
-  const scrollTop = leversBuilt === contentKey ? box.scrollTop : 0;
-  // Пока ползунок тянут, разметку не пересобираем — иначе он потеряет захват.
-  const active = document.activeElement as HTMLInputElement | null;
-  if ((leverDrag?.input.isConnected || (active?.dataset.ctrl && active.type === "range")) && leversBuilt === contentKey) {
+  // Keep the native inputs attached while dragging or using the keyboard.
+  if (leversBuilt === contentKey) {
     for (const c of list) {
-      if (c.kind !== "range") continue;
       const { v, max, disabled, changed, hint } = controlDisplay(c, def);
       const input = $<HTMLInputElement>(`ctrl-${c.id}`);
-      if (input !== leverDrag?.input) {
-        input.max = String(max);
-        input.value = String(v);
-        input.disabled = disabled;
-      }
       input.closest(".lever")!.classList.toggle("changed", changed);
       const note = $(`hint-${c.id}`);
       note.title = note.textContent = hint;
+      if (c.kind === "toggle") {
+        input.checked = Boolean(v);
+        continue;
+      }
+      if ((leverDrag?.input === input && !leverDrag.discarded) || leverKeyboard === input) continue;
+      input.max = String(max);
+      input.value = String(v);
+      input.disabled = disabled;
+      input.style.setProperty("--base", `${((c.base(def) - c.min) / (max - c.min || 1)) * 100}%`);
       $(`out-${c.id}`).textContent = c.id === "mach" && disabled ? "LRC" : c.format(v as number);
     }
     return;
   }
   leversBuilt = contentKey;
   box.innerHTML = list.map((c) => controlRow(c, def)).join("");
-  box.scrollTop = scrollTop;
+  box.scrollTop = 0;
   for (const input of box.querySelectorAll<HTMLInputElement>("input[data-ctrl]")) {
     const c = CONTROLS.find((x) => x.id === input.dataset.ctrl)!;
-    input.addEventListener(c.kind === "toggle" ? "change" : "input", () => {
-      state.values = { ...state.values, [c.id]: c.kind === "toggle" ? input.checked : parseFloat(input.value) };
-      if (c.kind === "range") $(`out-${c.id}`).textContent = c.format(state.values[c.id] as number);
-      state.scenarioId = null;
-      renderScenarios();
-      schedule();
+    if (c.kind === "toggle") {
+      input.addEventListener("change", () => {
+        if (input.isConnected && commitLeverValue(c.id, input.checked)) schedule();
+      });
+      continue;
+    }
+    const changeRange = () => {
+      if (!input.isConnected || input.disabled) return;
+      const drag = leverDrag?.input === input ? leverDrag : null;
+      if (drag?.discarded) {
+        input.value = String(state.values[c.id]);
+        return;
+      }
+      const value = input.valueAsNumber;
+      $(`out-${c.id}`).textContent = c.format(value);
+      if (drag) drag.preview = value;
+      else if (leverKeyboard !== input && commitLeverValue(c.id, value)) schedule();
+    };
+    input.addEventListener("input", changeRange);
+    input.addEventListener("change", changeRange);
+    input.addEventListener("keydown", (event) => {
+      if (leverAdjustmentKeys.has(event.key)) leverKeyboard = input;
     });
-    // После отпускания ползунка обновляем подписи «база …».
-    if (c.kind === "range") input.addEventListener("change", () => requestAnimationFrame(() => {
-      if (leverDrag?.input === input) return;
-      input.blur();
-      renderLevers();
-    }));
+    const finishKeyboard = () => {
+      if (leverKeyboard !== input) return;
+      leverKeyboard = null;
+      changeRange();
+    };
+    input.addEventListener("keyup", (event) => {
+      if (leverAdjustmentKeys.has(event.key)) finishKeyboard();
+    });
+    input.addEventListener("blur", finishKeyboard);
   }
 }
 $("drawer-toggle").addEventListener("click", () => {
@@ -2098,6 +2201,7 @@ $("explode").addEventListener("input", (e) => {
 // Выбор типа и поколения либо двигателя (у 757 — RB211 / PW2037).
 const pickAircraft = (id: string) => {
   if (state.aircraftId === id || !AIRCRAFT[id]) return;
+  if (leverDrag) leverDrag.discarded = true;
   state.aircraftId = id;
   state.layoutId = presetFor(id)?.defaultLayoutId ?? AIRCRAFT[id].cabinLayout?.id ?? "";
   state.flightCostError = null;
@@ -2127,7 +2231,7 @@ function renderFlightCostRoute(): void {
   const percent = Number(($("fc-load") as HTMLInputElement).value);
   const pax = Math.floor(result.ev.seats * percent / 100 + 0.5 + 1e-9);
   const distance = Number(launchParams.get("routeNm"));
-  const route = flightCostRoute(result, {
+  const route = flightCostRouteAtLoad(result, {
     pax, distanceNm: isFlightCostEmbed && distance > 0 && Number.isFinite(distance) ? distance : FRA_BCN_NM,
   });
   const output = $("fc-route-result");
@@ -2188,7 +2292,7 @@ $("reset").addEventListener("click", () => applyScenario(null));
   let dragging = false;
   box.addEventListener("pointerover", (e) => setFocusCtrl(rowOf(e)));
   box.addEventListener("pointerdown", () => (dragging = true));
-  window.addEventListener("pointerup", () => {
+  for (const event of ["pointerup", "pointercancel"] as const) window.addEventListener(event, () => {
     if (!dragging) return;
     dragging = false;
     if (!box.matches(":hover")) setFocusCtrl(null);
@@ -2280,7 +2384,7 @@ themeBtn.addEventListener("click", () => {
 function applyTheme(): void {
   scene.background = new THREE.Color(css("--bg"));
   env.setTheme(document.documentElement.dataset.theme !== "light");
-  if (result) buildScene();
+  if (result) buildScene(true);
 }
 
 function resize(): void {
@@ -2400,9 +2504,19 @@ function animateLights(dt: number): void {
     }
   }
 }
+function recordRenderedUpdate(): void {
+  if (timing.renderedUpdate === timing.updates) return;
+  timing.frameAt = performance.now();
+  timing.renderedUpdate = timing.updates;
+  if (timing.updates === 1) performance.mark("oac:first-aircraft-frame");
+}
+
 if (cardPreview) {
   // The card is a still scene. Draw only when the viewport or the orbit changes.
-  const draw = () => renderer.render(scene, camera);
+  const draw = () => {
+    renderer.render(scene, camera);
+    recordRenderedUpdate();
+  };
   const fit = () => {
     if (!viewport.clientWidth || !viewport.clientHeight) return;
     resize();
@@ -2436,6 +2550,7 @@ if (cardPreview) {
     controls.update();
     renderer.render(scene, camera);
     labelRenderer.render(scene, camera);
+    recordRenderedUpdate();
     declutter(performance.now());
   });
 }

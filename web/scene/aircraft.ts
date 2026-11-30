@@ -81,6 +81,8 @@ export interface AircraftModel {
   parts: Map<string, Part>;
   groundY: number;
   lengthM: number;
+  /** Перестраивает только жгуты, если масса изменила число проводов в пучке. */
+  updateHarness: (share: number) => boolean;
 }
 
 /** Ground distance of the assembled installation in an inspection pose. Use
@@ -151,7 +153,33 @@ function boxAt(x0: number, x1: number, y0: number, y1: number, z0: number, z1: n
 export interface BuildOptions {
   /** Масса кабельной сети относительно базового A320ceo — задаёт число проводов в пучках. */
   harnessShare?: number;
+  /** Допускает совместное использование неизменных буферов салона. */
+  previous?: AircraftModel;
 }
+
+export function aircraftGeometryKey(def: AircraftDefinition): string {
+  const { id, shapeSet, wing, htail, vtail, fuselage, gear, engine } = def;
+  // Wing section shapes are taken from the drawing. Mach-divergence and mass
+  // inputs such as Korn κ and thickness do not enter the mesh generator.
+  const wingShape = [wing.areaM2, wing.spanM, wing.tip, wing.highLift];
+  return JSON.stringify([id, shapeSet, wingShape, htail, vtail, fuselage, gear, cabinKey(def),
+    engine.name, engine.nacelleProfile, engine.nacelleLengthM, engine.nacelleWidthM,
+    engine.nacelleRaiseM, engine.fanDiameterM, engine.bypassRatio, engine.architecture, engine.cycle.gearbox]);
+}
+
+function cabinKey(def: AircraftDefinition): string {
+  const { lengthM, widthM, heightM, shapeStretch } = def.fuselage;
+  const { seats, seatPitchM, seatsAbreast } = def.systems;
+  return JSON.stringify([def.id, def.shapeSet, lengthM, widthM, heightM, shapeStretch,
+    def.cabinLayout, seats, seatPitchM, seatsAbreast]);
+}
+
+const cabinGeometry = new WeakMap<AircraftModel, {
+  key: string;
+  geometry: ReturnType<typeof fleetCabin>;
+}>();
+
+const strandsFor = (share: number) => Math.max(2, Math.round(12 * share));
 
 function wingGeometry(def: AircraftDefinition, SH: ShapeSet) {
   // Форма в плане — по виду сверху Airbus AC 2-2-0 (векторный контур): передняя кромка прямая,
@@ -931,9 +959,9 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
     }
     return low;
   };
-  const mainSkin = (x: number, z: number) => {
-    const B = SH.fairing;
-    const section = Math.max(0, 1 - ((x - modelX(L, B.x)) / B.sx) ** 2);
+  const B = SH.fairing, fairingX = modelX(L, B.x);
+  const sampleMainSkin = (x: number, z: number) => {
+    const section = Math.max(0, 1 - ((x - fairingX) / B.sx) ** 2);
     const wy = wingSkinY(x, z, false);
     const shell = Math.min(wy, belly(x, z));
     // The coarse centre-section ellipsoid ends in a vertical rim above the wing.
@@ -953,6 +981,22 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
         + slope * (end - start) * t * (1 - t) ** 2;
     }
     return Math.min(shell, fairingY) - (airbusDoors ? 0 : .014);
+  };
+  // Both bays sample the same unsigned span stations. Reuse exact skin
+  // heights for the mirrored geometry and repeated door-edge samples.
+  const mainSkinSamples = new Map<number, Map<number, number>>();
+  const mainSkin = (x: number, z: number) => {
+    let row = mainSkinSamples.get(x);
+    if (!row) {
+      row = new Map();
+      mainSkinSamples.set(x, row);
+    }
+    let height = row.get(z);
+    if (height === undefined) {
+      height = sampleMainSkin(x, z);
+      row.set(z, height);
+    }
+    return height;
   };
   const mainGear = profile === "b737" ? { ...G, retractDeg: boeing737StowAngle(G, pivotY, mainX, groundY, mainSkin) } : G;
   // The folded wheel is in the belly, inboard of the visible root junction.
@@ -1052,6 +1096,7 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
     cutBayOpenings(mesh.geometry, sideCuts, false);
     if (innerPockets.length) cutBayOpenings(mesh.geometry, innerPockets, false);
   }
+  mainSkinSamples.clear();
   // The lamp seats on the final fixed exterior, including the lip at the
   // front of the wheel bay. The moving doors are never mounting surfaces.
   const fittings = fuselageFittings(f, { aircraftId: def.id, lowerBeaconSkins: fixedBody, tailCutX: "exhaustX" in apu ? apu.exhaustX : L }).map(({ geometry, tone }) => {
@@ -1075,94 +1120,99 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
     const zMax = Math.max(0, fuselageHalfWidthAt(f, x, y) - margin);
     return v3(x, y, Math.sign(p.z) * Math.min(Math.abs(p.z), zMax));
   };
-  const strands = Math.max(2, Math.round(12 * (opts.harnessShare ?? 1)));
-  const bundle = (pts: THREE.Vector3[], fit = true): THREE.BufferGeometry => {
-    // Поле внутри обшивки: опорные точки и каждая точка сглаженной трассы — с запасом на радиус пучка.
-    const keep = (p: THREE.Vector3) => (fit ? inHull(p, 0.32) : p);
-    const curve = new THREE.CatmullRomCurve3(pts.map(keep), false, "centripetal");
-    const len = curve.getLength();
-    const n = Math.max(8, Math.round(len / 0.25));
-    const frames = curve.computeFrenetFrames(n, false);
-    const rb = 0.02 + 0.011 * Math.sqrt(strands);
-    const out: THREE.BufferGeometry[] = [];
-    for (let k = 0; k < strands; k++) {
-      const ring = k === 0 ? 0 : k <= 6 ? rb * 0.6 : rb;
-      const a0 = (k * 2.399) % (Math.PI * 2);
-      const pts2: THREE.Vector3[] = [];
-      for (let i = 0; i <= n; i++) {
-        const t = i / n;
-        // Лёгкая скрутка пучка — провода видны как отдельные жилы.
-        const a = a0 + t * len * 0.8;
-        pts2.push(
-          keep(curve.getPointAt(t))
-            .addScaledVector(frames.normals[i], Math.cos(a) * ring)
-            .addScaledVector(frames.binormals[i], Math.sin(a) * ring),
-        );
+  const harnessGeometry = (strands: number) => {
+    const bundle = (pts: THREE.Vector3[], fit = true): THREE.BufferGeometry => {
+      // Поле внутри обшивки: опорные точки и каждая точка сглаженной трассы — с запасом на радиус пучка.
+      const keep = (p: THREE.Vector3) => (fit ? inHull(p, 0.32) : p);
+      const curve = new THREE.CatmullRomCurve3(pts.map(keep), false, "centripetal");
+      const len = curve.getLength();
+      const n = Math.max(8, Math.round(len / 0.25));
+      const frames = curve.computeFrenetFrames(n, false);
+      const rb = 0.02 + 0.011 * Math.sqrt(strands);
+      const out: THREE.BufferGeometry[] = [];
+      for (let k = 0; k < strands; k++) {
+        const ring = k === 0 ? 0 : k <= 6 ? rb * 0.6 : rb;
+        const a0 = (k * 2.399) % (Math.PI * 2);
+        const pts2: THREE.Vector3[] = [];
+        for (let i = 0; i <= n; i++) {
+          const t = i / n;
+          // Лёгкая скрутка пучка — провода видны как отдельные жилы.
+          const a = a0 + t * len * 0.8;
+          pts2.push(
+            keep(curve.getPointAt(t))
+              .addScaledVector(frames.normals[i], Math.cos(a) * ring)
+              .addScaledVector(frames.binormals[i], Math.sin(a) * ring),
+          );
+        }
+        out.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts2), n, 0.013, 5, false).toNonIndexed());
       }
-      out.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts2), n, 0.013, 5, false).toNonIndexed());
+      // Хомуты через ~1,2 м.
+      for (let d = 0.6; d < len; d += 1.2) {
+        const t = d / len;
+        const c = new THREE.TorusGeometry(rb + 0.01, 0.006, 4, 12);
+        const tan = curve.getTangentAt(t);
+        c.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(v3(0, 0, 1), tan));
+        const p = keep(curve.getPointAt(t));
+        c.translate(p.x, p.y, p.z);
+        out.push(c.toNonIndexed());
+      }
+      return mergeGeometries(out)!;
+    };
+    const harness: THREE.BufferGeometry[] = [];
+    const aftEnd = L - 4;
+    for (const side of [1, -1] as const) {
+      const z = side * 1.15;
+      // Над потолком салона: от кабины до хвоста, с ответвлением вверх в киль.
+      harness.push(bundle([v3(2.6, 0.9, side * 0.5), v3(4.5, 1.3, z * 0.85), v3(12, 1.4, z * 0.9), v3(24, 1.4, z * 0.9), v3(aftEnd, 1.2, z * 0.5)]));
+      // Под полом: от отсека авионики до хвостового отсека.
+      harness.push(bundle([v3(3.2, -0.9, side * 0.4), v3(6, -0.85, z), v3(16, -0.85, z), v3(26, -0.85, z), v3(L - 6.5, -0.7, side * 0.5)]));
+      // В крыло: из-под пола вдоль переднего лонжерона к пилону двигателя и дальше к законцовке.
+      const mid = (u: number) => surfacePoint(wingShape(side), u, 0.18, true).add(surfacePoint(wingShape(side), u, 0.18, false)).multiplyScalar(0.5);
+      harness.push(bundle([inHull(v3(wingRoot.x + 1.5, -0.85, z)), mid(0.12), mid(0.25), mid(engZ / semi), mid(0.6), mid(0.95)], false));
+      // Ответвление к двигателю — вниз по пилону.
+      const pyl = mid(engZ / semi);
+      if (rb211 || pw2037) {
+        const mountU = engZ / semi;
+        const entryV = rb211 ? 0.10 : 0.18;
+        const wingEntry = surfacePoint(wingShape(side), mountU, entryV, false);
+        wingEntry.z = side * engZ;
+        // Route the RB branch through the middle of the strut and into the
+        // fan cowl, ahead of the exposed shoulder of the common nozzle.
+        const engineEntry = v3(nacX + (rb211 ? 2.95 : 4.05) * lengthK, axisY + R * (rb211 ? 0.95 : 0.66), side * engZ);
+        const upperEntry = surfacePoint(wingShape(side), mountU, entryV, true).lerp(wingEntry, 0.5);
+        const middle = wingEntry.clone().lerp(engineEntry, 0.5);
+        if (rb211) middle.y += 0.08 * radiusK;
+        const route = rb211 ? [pyl, upperEntry, wingEntry, middle, engineEntry] : [pyl, wingEntry, middle, engineEntry];
+        harness.push(bundle(route, false));
+      } else if (ps90a) {
+        // Enter through the fixed wing skin above the saddle. Turning forward
+        // inside the pylon keeps the bundle behind its rounded leading edge.
+        const entry = surfacePoint(wingShape(side), engZ / wingWidth, .18, false);
+        entry.z = side * engZ;
+        const engineEntry = v3(nacX + 2.38 * lengthK, axisY + R * .77, side * engZ);
+        const turn = entry.clone().lerp(engineEntry, .22);
+        turn.x = entry.x - .10 * lengthK;
+        harness.push(bundle([pyl, entry, turn, engineEntry,
+          v3(nacX + 2.00 * lengthK, axisY + R * .52, side * engZ)], false));
+      } else {
+        harness.push(bundle([pyl, v3(pyl.x - 0.6, axisY + R * 0.9, side * engZ), v3(pyl.x - 1.6, axisY + R * 0.55, side * engZ)], false));
+      }
     }
-    // Хомуты через ~1,2 м.
-    for (let d = 0.6; d < len; d += 1.2) {
-      const t = d / len;
-      const c = new THREE.TorusGeometry(rb + 0.01, 0.006, 4, 12);
-      const tan = curve.getTangentAt(t);
-      c.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(v3(0, 0, 1), tan));
-      const p = keep(curve.getPointAt(t));
-      c.translate(p.x, p.y, p.z);
-      out.push(c.toNonIndexed());
-    }
-    return mergeGeometries(out)!;
+    // В киль — к рулю направления и огням; в нос — к локатору.
+    // В киле — вдоль заднего лонжерона (≈60% хорды основного киля).
+    const finPt = (y: number) => v3(leLin(y) + 0.6 * (teLin(y) - leLin(y)) + shiftX, y, 0);
+    harness.push(bundle([v3(aftEnd - 2.5, 1.4, 0.3), v3(aftEnd - 1.5, 1.85, 0.05), finPt(2.6), finPt(4.5), finPt(7.0)], false));
+    harness.push(bundle([v3(4.0, 0.8, 0), v3(2.5, 0.2, 0), v3(1.0, -0.4, 0)]));
+    return harness;
   };
-  const harness: THREE.BufferGeometry[] = [];
-  const aftEnd = L - 4;
-  for (const side of [1, -1] as const) {
-    const z = side * 1.15;
-    // Над потолком салона: от кабины до хвоста, с ответвлением вверх в киль.
-    harness.push(bundle([v3(2.6, 0.9, side * 0.5), v3(4.5, 1.3, z * 0.85), v3(12, 1.4, z * 0.9), v3(24, 1.4, z * 0.9), v3(aftEnd, 1.2, z * 0.5)]));
-    // Под полом: от отсека авионики до хвостового отсека.
-    harness.push(bundle([v3(3.2, -0.9, side * 0.4), v3(6, -0.85, z), v3(16, -0.85, z), v3(26, -0.85, z), v3(L - 6.5, -0.7, side * 0.5)]));
-    // В крыло: из-под пола вдоль переднего лонжерона к пилону двигателя и дальше к законцовке.
-    const mid = (u: number) => surfacePoint(wingShape(side), u, 0.18, true).add(surfacePoint(wingShape(side), u, 0.18, false)).multiplyScalar(0.5);
-    harness.push(bundle([inHull(v3(wingRoot.x + 1.5, -0.85, z)), mid(0.12), mid(0.25), mid(engZ / semi), mid(0.6), mid(0.95)], false));
-    // Ответвление к двигателю — вниз по пилону.
-    const pyl = mid(engZ / semi);
-    if (rb211 || pw2037) {
-      const mountU = engZ / semi;
-      const entryV = rb211 ? 0.10 : 0.18;
-      const wingEntry = surfacePoint(wingShape(side), mountU, entryV, false);
-      wingEntry.z = side * engZ;
-      // Route the RB branch through the middle of the strut and into the
-      // fan cowl, ahead of the exposed shoulder of the common nozzle.
-      const engineEntry = v3(nacX + (rb211 ? 2.95 : 4.05) * lengthK, axisY + R * (rb211 ? 0.95 : 0.66), side * engZ);
-      const upperEntry = surfacePoint(wingShape(side), mountU, entryV, true).lerp(wingEntry, 0.5);
-      const middle = wingEntry.clone().lerp(engineEntry, 0.5);
-      if (rb211) middle.y += 0.08 * radiusK;
-      const route = rb211 ? [pyl, upperEntry, wingEntry, middle, engineEntry] : [pyl, wingEntry, middle, engineEntry];
-      harness.push(bundle(route, false));
-    } else if (ps90a) {
-      // Enter through the fixed wing skin above the saddle. Turning forward
-      // inside the pylon keeps the bundle behind its rounded leading edge.
-      const entry = surfacePoint(wingShape(side), engZ / wingWidth, .18, false);
-      entry.z = side * engZ;
-      const engineEntry = v3(nacX + 2.38 * lengthK, axisY + R * .77, side * engZ);
-      const turn = entry.clone().lerp(engineEntry, .22);
-      turn.x = entry.x - .10 * lengthK;
-      harness.push(bundle([pyl, entry, turn, engineEntry,
-        v3(nacX + 2.00 * lengthK, axisY + R * .52, side * engZ)], false));
-    } else {
-      harness.push(bundle([pyl, v3(pyl.x - 0.6, axisY + R * 0.9, side * engZ), v3(pyl.x - 1.6, axisY + R * 0.55, side * engZ)], false));
-    }
-  }
-  // В киль — к рулю направления и огням; в нос — к локатору.
-  // В киле — вдоль заднего лонжерона (≈60% хорды основного киля).
-  const finPt = (y: number) => v3(leLin(y) + 0.6 * (teLin(y) - leLin(y)) + shiftX, y, 0);
-  harness.push(bundle([v3(aftEnd - 2.5, 1.4, 0.3), v3(aftEnd - 1.5, 1.85, 0.05), finPt(2.6), finPt(4.5), finPt(7.0)], false));
-  harness.push(bundle([v3(4.0, 0.8, 0), v3(2.5, 0.2, 0), v3(1.0, -0.4, 0)]));
-  add("electrical.harness", harness, v3(0, 10.5, 0), v3(2, 1.2, -2));
+  let harnessStrands = strandsFor(opts.harnessShare ?? 1);
+  add("electrical.harness", harnessGeometry(harnessStrands), v3(0, 10.5, 0), v3(2, 1.2, -2));
   add("hydraulics", hydraulicBay(mainX - 2.2), v3(0, 6.5, 0), v3(0.5, 1, 1.8));
   add("airConditioning", airConditioningPacks(wingRoot.x + 0.8), v3(0, 6.5, 0), v3(-0.5, 1, -2));
   add("apu", [...apu.internal, ...apu.external], v3(4, 4.5, 0), v3(1.5, 1, 1.2));
-  const cabin = isTu ? tu214Cabin(def) : fleetCabin(def);
+  const key = cabinKey(def);
+  const previousCabin = opts.previous && cabinGeometry.get(opts.previous);
+  const cabin = previousCabin?.key === key ? previousCabin.geometry : isTu ? tu214Cabin(def) : fleetCabin(def);
   add("furnishings", cabin.furnishings, v3(0, 13.5, 0), v3(-4, 2.2, -2.5));
   add("operatorItems", cabin.operatorItems, v3(0, 13.5, 0), v3(9, 3.4, 2.5));
   const apuInfo = {
@@ -1177,7 +1227,24 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
     const le = leAc(y);
     return [le + v * (teAc(y) - le), y];
   };
-  return { root, parts, cabin: cabin.layout, apu: apuInfo, groundY, lengthM: L, wingLeX: wingRoot.x, finXY };
+  function updateHarness(share: number): boolean {
+    const strands = strandsFor(share);
+    if (strands === harnessStrands) return false;
+    useShapes(def);
+    const geometries = harnessGeometry(strands);
+    const group = parts.get("electrical.harness")!.group;
+    let next = 0;
+    for (const child of group.children) {
+      if (!(child instanceof THREE.Mesh)) continue;
+      child.geometry.dispose();
+      child.geometry = geometries[next++];
+    }
+    harnessStrands = strands;
+    return true;
+  }
+  const model = { root, parts, cabin: cabin.layout, apu: apuInfo, groundY, lengthM: L, wingLeX: wingRoot.x, finXY, updateHarness };
+  cabinGeometry.set(model, { key, geometry: cabin });
+  return model;
 }
 
 /** Центр части в её локальных координатах (до разлёта). */

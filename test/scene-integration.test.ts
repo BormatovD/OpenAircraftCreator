@@ -6,10 +6,34 @@ import { useShapes } from "../web/scene/shapeSet.ts";
 import { acX, modelX, fuselagePlugs } from "../web/scene/shapes.ts";
 import { cabinOpenings, cabinWindows, cargoOpenings } from "../web/scene/features.ts";
 import { B757_RB211, B757_PW2037 } from "../src/aircraft/b757.ts";
-import { buildAircraft } from "../web/scene/aircraft.ts";
+import { aircraftGeometryKey, buildAircraft } from "../web/scene/aircraft.ts";
 import * as THREE from "three";
 
 const near = (a: number, b: number, tolerance = 1e-8) => assert.ok(Math.abs(a - b) < tolerance, `${a} ≠ ${b}`);
+
+test("Переиспользование салона и жгутов при изменении проекта сохраняет геометрию", () => {
+  const baseline = buildAircraft(A320CEO);
+  const geometries = (model: typeof baseline, part: string) => model.parts.get(part)!.group.children
+    .filter((child): child is THREE.Mesh => child instanceof THREE.Mesh).map(mesh => mesh.geometry);
+  const span = { ...A320CEO, wing: { ...A320CEO.wing, spanM: A320CEO.wing.spanM + 1.1 } };
+  assert.notEqual(aircraftGeometryKey(A320CEO), aircraftGeometryKey(span));
+  assert.equal(aircraftGeometryKey(A320CEO), aircraftGeometryKey({ ...A320CEO,
+    wing: { ...A320CEO.wing, thicknessRootPct: 14, airfoil: { kind: "supercritical", kornKappa: 0.95 } },
+    engine: { ...A320CEO.engine, cycle: { ...A320CEO.engine.cycle, t4K: 1700 } } }));
+
+  const redesigned = buildAircraft(span, { previous: baseline });
+  const fresh = buildAircraft(span, { harnessShare: 0.75 });
+  const originalHarness = geometries(redesigned, "electrical.harness");
+  const originalWing = geometries(redesigned, "wing.box");
+  assert.ok(redesigned.updateHarness(0.75));
+  assert.ok(!redesigned.updateHarness(0.75));
+  assert.deepEqual(geometries(redesigned, "wing.box"), originalWing);
+  assert.equal(geometries(redesigned, "furnishings")[0], geometries(baseline, "furnishings")[0]);
+  for (const [index, geometry] of geometries(redesigned, "electrical.harness").entries()) {
+    assert.notEqual(geometry, originalHarness[index]);
+    assert.deepEqual(geometry.attributes, geometries(fresh, "electrical.harness")[index].attributes);
+  }
+});
 
 test("A321: передняя вставка 4,27 м и задняя 2,67 м сохраняют нос, крыло и хвост", () => {
   useShapes(A321CEO);

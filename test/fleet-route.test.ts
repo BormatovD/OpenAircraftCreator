@@ -6,7 +6,7 @@ import { contextFor } from "../src/aircraft/contextFor.ts";
 import { evaluate } from "../src/evaluate.ts";
 import { evaluateConfiguration } from "../src/integration/configuration.ts";
 import { flightCostDesign, PRESETS, withCabinLayout } from "../src/integration/flightcost.ts";
-import { flightCostRoute, FRA_BCN_NM } from "../src/integration/flightcostRoute.ts";
+import { flightCostRoute, flightCostRouteAtLoad, FRA_BCN_NM } from "../src/integration/flightcostRoute.ts";
 import { AIRCRAFT } from "../web/aircraftCatalog.ts";
 import { defaults, leversFor } from "../web/controls.ts";
 
@@ -33,6 +33,8 @@ for (const preset of PRESETS) {
       assert.equal(design.model.routeSolver, preset.routeSolver);
       const route = { distanceNm: FRA_BCN_NM, pax: Math.round(ev.seats * 0.8) };
       const expected = flightCostRoute(config, route);
+      const { maxPax: _maxPax, ...atLoad } = expected;
+      assert.deepEqual(flightCostRouteAtLoad(config, route), atLoad);
       const mission = evaluate(def, levers, ctx, { seats: route.pax, massPerPaxKg: 100, distanceNm: route.distanceNm });
       assert.deepEqual(expected.limits, {});
       assert.equal(expected.tripKg, mission.tripFuelKg + mission.missionAssumptions.taxiFuelKg);
