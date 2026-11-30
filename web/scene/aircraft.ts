@@ -159,7 +159,10 @@ export interface BuildOptions {
 
 export function aircraftGeometryKey(def: AircraftDefinition): string {
   const { id, shapeSet, wing, htail, vtail, fuselage, gear, engine } = def;
-  return JSON.stringify([id, shapeSet, wing, htail, vtail, fuselage, gear, cabinKey(def),
+  // Wing section shapes are taken from the drawing. Mach-divergence and mass
+  // inputs such as Korn κ and thickness do not enter the mesh generator.
+  const wingShape = [wing.areaM2, wing.spanM, wing.tip, wing.highLift];
+  return JSON.stringify([id, shapeSet, wingShape, htail, vtail, fuselage, gear, cabinKey(def),
     engine.name, engine.nacelleProfile, engine.nacelleLengthM, engine.nacelleWidthM,
     engine.nacelleRaiseM, engine.fanDiameterM, engine.bypassRatio, engine.architecture, engine.cycle.gearbox]);
 }

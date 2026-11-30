@@ -18,6 +18,7 @@ test("Переиспользование салона и жгутов при и�
   const span = { ...A320CEO, wing: { ...A320CEO.wing, spanM: A320CEO.wing.spanM + 1.1 } };
   assert.notEqual(aircraftGeometryKey(A320CEO), aircraftGeometryKey(span));
   assert.equal(aircraftGeometryKey(A320CEO), aircraftGeometryKey({ ...A320CEO,
+    wing: { ...A320CEO.wing, thicknessRootPct: 14, airfoil: { kind: "supercritical", kornKappa: 0.95 } },
     engine: { ...A320CEO.engine, cycle: { ...A320CEO.engine.cycle, t4K: 1700 } } }));
 
   const redesigned = buildAircraft(span, { previous: baseline });
