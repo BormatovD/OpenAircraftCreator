@@ -51,6 +51,18 @@ export interface MissionSpec {
 
 export const DEFAULT_MISSION: MissionSpec = { massPerPaxKg: 95, distanceNm: 810 }; // все места, 1 500 км
 
+/** Проверяем входные данные миссии и разрешаем число запрошенных мест. */
+export function validatedMissionSeats(def: AircraftDefinition, mission: MissionSpec = DEFAULT_MISSION): number {
+  const seats = mission.seats ?? def.systems.seats;
+  if (!Number.isFinite(mission.distanceNm) || mission.distanceNm <= 0 ||
+    !Number.isFinite(mission.massPerPaxKg) || mission.massPerPaxKg <= 0 ||
+    !Number.isInteger(seats) || seats < 0 ||
+    !Number.isFinite(mission.cargoKg ?? 0) || (mission.cargoKg ?? 0) < 0) {
+    throw new RangeError("Дальность и масса пассажира должны быть положительными, число мест — целым неотрицательным");
+  }
+  return seats;
+}
+
 export interface Evaluation {
   definition: AircraftDefinition;
   levers: Lever[];
@@ -224,17 +236,11 @@ export function evaluateResolved(
   const oew = masses.oewKg;
   const w = def.weights;
 
-  if (!Number.isFinite(mission.distanceNm) || mission.distanceNm <= 0 ||
-    !Number.isFinite(mission.massPerPaxKg) || mission.massPerPaxKg <= 0 ||
-    !Number.isInteger(mission.seats ?? def.systems.seats) || (mission.seats ?? def.systems.seats) < 0 ||
-    !Number.isFinite(mission.cargoKg ?? 0) || (mission.cargoKg ?? 0) < 0) {
-    throw new RangeError("Дальность и масса пассажира должны быть положительными, число мест — целым неотрицательным");
-  }
+  const seats = validatedMissionSeats(def, mission);
   const fuelCapKg = Math.max(0, def.systems.fuelVolumeL * ctx.fuelDensityKgL - as.taxiFuelKg);
   const fullTankFuel = Math.max(0, Math.min(fuelCapKg, w.mtowKg - oew));
   const rangeFullTankNm = rangeForFuel(aero, engine, as, w.mtowKg, fullTankFuel).rangeNm;
 
-  const seats = mission.seats ?? def.systems.seats;
   const maxPayload = Math.max(0, Math.min(w.mzfwKg - oew, w.maxPayloadKg ?? Infinity));
   const seatsCarried = Math.min(seats, Math.floor((maxPayload + 1e-6) / mission.massPerPaxKg));
   const paxPayloadKg = seatsCarried * mission.massPerPaxKg;

@@ -94,9 +94,30 @@ function lowerBeacon(f: FuselageShape, installation: FittingInstallation): Fitti
   // Preserve each nominal station when a supported live lever adds forward/aft plugs.
   const x = location.stationM + fuselagePlugs(f.lengthM).forwardM - fuselagePlugs(location.nominalLengthM).forwardM;
   const lateralM = location.lateralM * f.widthM / 3.8;
-  const skins = installation.lowerBeaconSkins;
+  const radiusX = .145, radiusZ = .105;
   const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
-  const exterior = skins.map(g => new THREE.Mesh(g, material));
+  // Every ray is vertical and stays within the mounting footprint. Keep the
+  // original triangles and their order so seams and clipped gear bays are
+  // sampled exactly, without testing the entire airframe for every vertex.
+  const exterior = installation.lowerBeaconSkins.flatMap(skin => {
+    const position = skin.getAttribute("position"), index = skin.getIndex();
+    const start = Math.max(0, skin.drawRange.start);
+    const end = Math.min(index?.count ?? position.count, skin.drawRange.start + skin.drawRange.count);
+    const faces: number[] = [];
+    for (let i = start; i < end; i += 3) {
+      const a = index ? index.getX(i) : i;
+      const b = index ? index.getX(i + 1) : i + 1;
+      const c = index ? index.getX(i + 2) : i + 2;
+      const ax = position.getX(a), bx = position.getX(b), cx = position.getX(c);
+      if (Math.max(ax, bx, cx) < x - radiusX || Math.min(ax, bx, cx) > x + radiusX) continue;
+      const az = position.getZ(a), bz = position.getZ(b), cz = position.getZ(c);
+      if (Math.max(az, bz, cz) < lateralM - radiusZ || Math.min(az, bz, cz) > lateralM + radiusZ) continue;
+      faces.push(a, b, c);
+    }
+    if (!faces.length) return [];
+    const patch = new THREE.BufferGeometry().setAttribute("position", position).setIndex(faces);
+    return [new THREE.Mesh(patch, material)];
+  });
   const ray = new THREE.Raycaster();
   const skinAt = (xx: number, z: number) => {
     ray.set(new THREE.Vector3(xx, -f.heightM * 2, z), new THREE.Vector3(0, 1, 0));
@@ -113,7 +134,7 @@ function lowerBeacon(f: FuselageShape, installation: FittingInstallation): Fitti
   const mount = new THREE.CylinderGeometry(1, 1, 1, 32, 1);
   const p = mount.getAttribute("position");
   for (let i = 0; i < p.count; i++) {
-    const xx = x + p.getX(i) * .145, z = lateralM + p.getZ(i) * .105;
+    const xx = x + p.getX(i) * radiusX, z = lateralM + p.getZ(i) * radiusZ;
     // Upper face overlaps the real tessellated skin by 3 mm; the exposed rim is 24 mm deep.
     p.setXYZ(i, xx, skinAt(xx, z).point.y + (p.getY(i) > 0 ? .003 : -.024), z);
   }

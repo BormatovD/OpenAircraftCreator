@@ -45,7 +45,12 @@ export function requiredThrustN(aero: AeroConfig, massKg: number, fl: number, ma
   const w = massKg * G0;
   const a = aeroAtFl(aero, fl);
   const cl = clForWeight(a, w, atm.densityKgM3, v);
-  return w / liftToDrag(a, cl, mach) + (w * rocMs) / v;
+  return requiredThrustForCl(a, w, cl, v, mach, rocMs);
+}
+
+/** Та же потребная тяга для уже подготовленной поляры и точки режима. */
+export function requiredThrustForCl(aero: AeroConfig, weightN: number, cl: number, speedMs: number, mach: number, rocMs = RESIDUAL_ROC_MS): number {
+  return weightN / liftToDrag(aero, cl, mach) + (weightN * rocMs) / speedMs;
 }
 
 /**

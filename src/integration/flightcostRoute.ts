@@ -21,7 +21,9 @@ const CLIMB_KT = 300;
 const DESCENT_KT = 280;
 const TAXI_MIN = 26;
 
-export function flightCostRoute(configuration: { ev: Evaluation; ctx: EvalContext; levers: Lever[] }, input: RouteInput) {
+type RouteConfiguration = { ev: Evaluation; ctx: EvalContext; levers: Lever[] };
+
+function prepareRoute(configuration: RouteConfiguration, input: RouteInput) {
   const { ev, ctx, levers } = configuration;
   if (!Number.isInteger(input.pax) || input.pax < 0 || input.pax > 1000 ||
       !Number.isFinite(input.distanceNm) || input.distanceNm <= 0) throw Error("Некорректные параметры рейса");
@@ -49,18 +51,10 @@ export function flightCostRoute(configuration: { ev: Evaluation; ctx: EvalContex
     return { result, limits, takeoffMassKg: zfw + takeoffFuelKg };
   }
   const requested = solve(input.pax);
-  function canCarry(pax: number) {
-    return Object.keys((pax === input.pax ? requested : solve(pax)).limits).length === 0;
-  }
-  let maxPax = Math.min(ev.seats, Math.max(0, Math.floor(payloadLimit / PAX_KG)));
-  if (!canCarry(maxPax)) {
-    let lo = 0, hi = maxPax;
-    while (lo < hi) {
-      const mid = Math.ceil((lo + hi) / 2);
-      if (canCarry(mid)) lo = mid; else hi = mid - 1;
-    }
-    maxPax = lo;
-  }
+  return { as, requested, solve, payloadLimit };
+}
+
+function summarizeRoute({ as, requested }: ReturnType<typeof prepareRoute>) {
   const { result: mission, takeoffMassKg, limits } = requested;
   const t = mission.trip;
   const minutes = {
@@ -72,6 +66,27 @@ export function flightCostRoute(configuration: { ev: Evaluation; ctx: EvalContex
   };
   const fuel = { taxi: as.taxiFuelKg, climb: t.takeoffFuelKg + t.climbFuelKg,
     cruise: t.cruiseFuelKg + t.stepClimbFuelKg, descent: t.descentFuelKg };
-  return { pax: input.pax, maxPax, limits, takeoffMassKg, fuel, minutes, reserves: mission.reserves,
+  return { limits, takeoffMassKg, fuel, minutes, reserves: mission.reserves,
     tripKg: mission.tripFuelKg + as.taxiFuelKg, blockMin: Object.values(minutes).reduce((a, b) => a + b, 0) };
+}
+
+/** Результат при заданной загрузке для интерактивного предпросмотра рейса. */
+export function flightCostRouteAtLoad(configuration: RouteConfiguration, input: RouteInput) {
+  return { pax: input.pax, ...summarizeRoute(prepareRoute(configuration, input)) };
+}
+
+export function flightCostRoute(configuration: RouteConfiguration, input: RouteInput) {
+  const route = prepareRoute(configuration, input);
+  const { requested, solve, payloadLimit } = route;
+  const canCarry = (pax: number) => Object.keys((pax === input.pax ? requested : solve(pax)).limits).length === 0;
+  let maxPax = Math.min(configuration.ev.seats, Math.max(0, Math.floor(payloadLimit / PAX_KG)));
+  if (!canCarry(maxPax)) {
+    let lo = 0, hi = maxPax;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (canCarry(mid)) lo = mid; else hi = mid - 1;
+    }
+    maxPax = lo;
+  }
+  return { pax: input.pax, maxPax, ...summarizeRoute(route) };
 }

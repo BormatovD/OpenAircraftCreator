@@ -4,7 +4,7 @@
 
 import { type AeroConfig, aeroAtFl, clForWeight, liftToDrag, maxLiftToDrag } from "./aero.ts";
 import { G0, NM, flightLevelToM, isa } from "./atmosphere.ts";
-import { requiredThrustN } from "./thrust.ts";
+import { requiredThrustForCl } from "./thrust.ts";
 import { type LrcTable, interpolateLrcMach } from "./cruise.ts";
 import { tsfcMachFactor } from "./propulsion.ts";
 import { type PhaseTableDataset, lookupClimb, lookupDescent, lookupHolding } from "./phaseTables.ts";
@@ -172,14 +172,41 @@ export function tsfcAtMach(engine: EngineState, mach: number): number {
   return engine.tsfcCruise * tsfcMachFactor(engine.bypassRatio, mach) / tsfcMachFactor(engine.bypassRatio, engine.referenceMach);
 }
 
-function flightLevelAllowed(aero: AeroConfig, as: MissionAssumptions, massKg: number, fl: number, mach: number, engine?: EngineState): boolean {
-  const { speedMs, densityKgM3 } = cruiseSpeed(fl, mach);
-  return clForWeight(aero, massKg * G0, densityKgM3, speedMs) <= as.cruiseClMax &&
-    (engine?.takeoffThrustN === undefined || engine.takeoffThrustN * lapseAt(fl, mach) >= requiredThrustN(aero, massKg, fl, mach));
+function prepareFlightLevelCheck(aero: AeroConfig, as: MissionAssumptions, engine?: EngineState) {
+  const thrust = engine?.takeoffThrustN;
+  if (as.cruiseSpeedMode === "lrc") {
+    return (massKg: number, fl: number, mach: number) => {
+      const { speedMs, densityKgM3 } = cruiseSpeed(fl, mach);
+      const weightN = massKg * G0;
+      const cl = clForWeight(aero, weightN, densityKgM3, speedMs);
+      return cl <= as.cruiseClMax && (thrust === undefined ||
+        thrust * lapseAt(fl, mach) >= requiredThrustForCl(aeroAtFl(aero, fl), weightN, cl, speedMs, mach));
+    };
+  }
+  // At fixed Mach altitude-dependent inputs are invariant over all cruise steps.
+  const fixedMachLevels = new Map<number, { speedMs: number; densityKgM3: number; adjustedAero: AeroConfig; availableN?: number }>();
+  return (massKg: number, fl: number, mach: number) => {
+    let conditions = fixedMachLevels.get(fl);
+    if (!conditions) {
+      conditions = { ...cruiseSpeed(fl, mach), adjustedAero: thrust === undefined ? aero : aeroAtFl(aero, fl),
+        availableN: thrust === undefined ? undefined : thrust * lapseAt(fl, mach) };
+      fixedMachLevels.set(fl, conditions);
+    }
+    const { speedMs, densityKgM3, adjustedAero, availableN } = conditions;
+    const weightN = massKg * G0;
+    const cl = clForWeight(aero, weightN, densityKgM3, speedMs);
+    return cl <= as.cruiseClMax &&
+      (availableN === undefined || availableN >= requiredThrustForCl(adjustedAero, weightN, cl, speedMs, mach));
+  };
 }
 
 /** Выбор эшелона проверяет также нижнюю ступень и не заполняет отсутствующие ячейки LRC. */
 export function selectFlightLevel(aero: AeroConfig, as: MissionAssumptions, massKg: number, engine?: EngineState): { fl: number; limited: boolean } {
+  return selectLevel(as, massKg, prepareFlightLevelCheck(aero, as, engine));
+}
+
+function selectLevel(as: MissionAssumptions, massKg: number,
+  allowed: ReturnType<typeof prepareFlightLevelCheck>): { fl: number; limited: boolean } {
   if (!as.stepFLs.length) throw new RangeError("Для ступенчатого набора нужен хотя бы один эшелон");
   let lowest = as.stepFLs[0];
   let best: number | undefined;
@@ -187,13 +214,13 @@ export function selectFlightLevel(aero: AeroConfig, as: MissionAssumptions, mass
     if (fl < lowest) lowest = fl;
     if (best !== undefined && fl <= best) continue;
     const speed = cruiseMachAt(as, massKg, fl);
-    if (speed.fallback || !flightLevelAllowed(aero, as, massKg, fl, speed.mach, engine)) continue;
+    if (speed.fallback || !allowed(massKg, fl, speed.mach)) continue;
     best = fl;
   }
   if (best !== undefined) return { fl: best, limited: false };
   // Вне таблицы даём оценку на нижнем эшелоне, но не объявляем её подтверждённым LRC / допустимым профилем.
   const speed = cruiseMachAt(as, massKg, lowest);
-  return { fl: lowest, limited: !flightLevelAllowed(aero, as, massKg, lowest, speed.mach, engine) };
+  return { fl: lowest, limited: !allowed(massKg, lowest, speed.mach) };
 }
 
 /** Совместимый краткий API; диагностика доступности — selectFlightLevel / TripResult. */
@@ -216,13 +243,14 @@ export function simulateTrip(
   if (!Number.isFinite(takeoffMassKg) || takeoffMassKg <= 0 || !Number.isFinite(tripFuelKg) || tripFuelKg < 0 || tripFuelKg >= takeoffMassKg)
     throw new RangeError("Масса должна быть положительной, топливо — неотрицательным и меньше массы самолёта");
   const stepping = cruiseFL === undefined && as.cruiseAltitudeMode === "stepClimb";
+  const allowed = prepareFlightLevelCheck(aero, as, engine);
   let m = takeoffMassKg - as.takeoffFuelKg;
-  const selected = stepping ? selectFlightLevel(aero, as, m, engine) : { fl: cruiseFL ?? as.cruiseFL, limited: false };
+  const selected = stepping ? selectLevel(as, m, allowed) : { fl: cruiseFL ?? as.cruiseFL, limited: false };
   let fl = selected.fl;
   let speed = cruiseMachAt(as, m, fl);
   let mach = speed.mach;
   let lrcFallback = speed.fallback;
-  let flightLevelLimited = selected.limited || !flightLevelAllowed(aero, as, m, fl, mach, engine);
+  let flightLevelLimited = selected.limited || !allowed(m, fl, mach);
   const { speedMs, densityKgM3 } = cruiseSpeed(fl, mach);
   const h = flightLevelToM(fl);
 
@@ -322,11 +350,11 @@ export function simulateTrip(
       const current = cruiseMachAt(as, massKg, activeFL);
       activeMach = current.mach;
       localFallback ||= current.fallback;
-      let currentSpeed = cruiseSpeed(activeFL, activeMach).speedMs;
       if (stepping) {
-        const target = selectFlightLevel(aero, as, massKg, engine);
+        const target = selectLevel(as, massKg, allowed);
         localFlLimited ||= target.limited;
         if (target.fl > activeFL) {
+          const currentSpeed = cruiseSpeed(activeFL, activeMach).speedMs;
           const targetMach = cruiseMachAt(as, massKg, target.fl).mach;
           const targetSpeed = cruiseSpeed(target.fl, targetMach).speedMs;
           const dh = flightLevelToM(target.fl) - flightLevelToM(activeFL);
@@ -527,11 +555,12 @@ export function reserves(
     let flightLevelLimited = alternate.flightLevelLimited;
     const fl = as.cruiseFL;
     const aFl = aeroAtFl(aero, fl);
+    const allowed = prepareFlightLevelCheck(aero, as, engine);
     const n = 24;
     for (let i = 0; i < n; i++) {
       const speed = cruiseMachAt(as, m, fl);
       lrcFallback ||= speed.fallback;
-      flightLevelLimited ||= !flightLevelAllowed(aero, as, m, fl, speed.mach, engine);
+      flightLevelLimited ||= !allowed(m, fl, speed.mach);
       const { speedMs, densityKgM3 } = cruiseSpeed(fl, speed.mach);
       const cl = clForWeight(aFl, m * G0, densityKgM3, speedMs);
       const ld = liftToDrag(aFl, cl, speed.mach);
@@ -651,11 +680,15 @@ export function solveMissionFuel(
 
   let lo = 0;
   let hi = maxTakeoffFuelKg;
+  let hiResult = maxResult;
   for (let i = 0; i < 34; i++) {
     const mid = (lo + hi) / 2;
     const r = evaluateFuel(mid);
-    if (r.feasible && r.rangeNm >= requestedRangeNm) hi = mid;
+    if (r.feasible && r.rangeNm >= requestedRangeNm) {
+      hi = mid;
+      hiResult = r;
+    }
     else lo = mid;
   }
-  return { takeoffFuelKg: hi, result: annotate(evaluateFuel(hi)) };
+  return { takeoffFuelKg: hi, result: annotate(hiResult) };
 }

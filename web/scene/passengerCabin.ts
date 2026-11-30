@@ -115,7 +115,9 @@ export function buildPassengerCabin(def: AircraftDefinition, spec: PassengerCabi
         : new THREE.BoxGeometry(dx, dy, dz);
       boxTemplates.set(key, template);
     }
-    return template.clone();
+    // Components are clipped and merged into cabin meshes. Copy the buffers
+    // without constructing a new parametric box just to replace its buffers.
+    return new THREE.BufferGeometry().copy(template);
   };
   const push = (g: THREE.BufferGeometry, role: string, tone: DetailTone, side: -1 | 0 | 1 = 0) => {
     // Clip all vertices, rather than testing just seat cushions. This includes the

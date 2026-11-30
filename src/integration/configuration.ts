@@ -1,7 +1,7 @@
 import { contextFor } from "../aircraft/contextFor.ts";
 import type { AircraftDefinition } from "../definition.ts";
-import { DEFAULT_MISSION, evaluate, withoutFcomPhases, type Evaluation } from "../evaluate.ts";
-import type { Lever } from "../levers.ts";
+import { DEFAULT_MISSION, assumptionsForDesign, evaluate, evaluateResolved, validatedMissionSeats, withoutFcomPhases, type Evaluation } from "../evaluate.ts";
+import { applyDefinition, type Lever } from "../levers.ts";
 import { designMissionOf, redesign } from "../redesign.ts";
 
 const physicalBaselines = new WeakMap<Evaluation, Evaluation>();
@@ -9,8 +9,12 @@ const physicalBaselines = new WeakMap<Evaluation, Evaluation>();
 /** Сравниваем изменение проекта при одном методе расчёта набора, снижения и резервов. */
 export function evaluateConfiguration(def: AircraftDefinition, levers: Lever[], mode: "fixed" | "redesign", base: Evaluation) {
   const ctx = contextFor(def);
-  const fixed = evaluate(def, levers, ctx);
-  if (base.missionAssumptions.fcomClimb && !fixed.missionAssumptions.fcomClimb) {
+  const applied = applyDefinition(def, levers);
+  const fixed = mode === "fixed" ? evaluateResolved(applied, levers, ctx) : undefined;
+  // Для постановки задачи пересинтеза нужны только метод расчёта и число мест.
+  const assumptions = fixed?.missionAssumptions ?? assumptionsForDesign(applied, ctx, levers);
+  const seats = fixed?.seats ?? validatedMissionSeats(applied);
+  if (base.missionAssumptions.fcomClimb && !assumptions.fcomClimb) {
     let physical = physicalBaselines.get(base);
     if (!physical) {
       const baseCtx = contextFor(base.definition);
@@ -19,8 +23,8 @@ export function evaluateConfiguration(def: AircraftDefinition, levers: Lever[], 
     }
     base = physical;
   }
-  if (mode === "fixed") return { ev: fixed, base, levers, ctx };
-  const mission = { ...designMissionOf(base), payloadKg: fixed.seats * DEFAULT_MISSION.massPerPaxKg };
+  if (fixed) return { ev: fixed, base, levers, ctx };
+  const mission = { ...designMissionOf(base), payloadKg: seats * DEFAULT_MISSION.massPerPaxKg };
   const rs = redesign(def, levers, ctx, mission);
   return { ev: rs.evaluation, base, levers, ctx,
     redesign: { converged: rs.converged, iterations: rs.iterations, designRangeNm: mission.rangeNm } };
