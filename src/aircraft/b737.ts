@@ -16,7 +16,7 @@ export const CLASSIC_COWL = { clearanceM: .50, lowerRadiusM: .781 } as const;
 
 export const B737_300: AircraftDefinition = {
   id: "b737-300",
-  label: "Boeing 737-300, CFM56-3",
+  label: "Boeing 737-300, CFM56-3B2",
   shortName: "737-300",
   shapeSet: "b737",
   wing: {
@@ -84,16 +84,18 @@ export const B737_300: AircraftDefinition = {
     ...A320CEO.systems,
     seats: 128, // смешанная компоновка, для которой дан OEW (2.1.6)
     cabinCrew: 3,
-    cargoMassKg: Math.round(30.2 * 160), // 30,2 м³ (2.1.6) × 160 кг/м³, как у A320
-    fuelVolumeL: 20102, // 2.1.6
+    cargoMassKg: 26.0 * 160, // 26,0 м³ в нижних отсеках × 160 кг/м³, допущение
+    fuelVolumeL: 21964, // §2.1.6, колонка 137 000 lb, 5 803 US gal
+    fuelTanks: 4, // три основных бака и 500 US gal в заднем грузовом отсеке
     generatorsKva: 50, // допущение
     electricalRoutingM: (A320CEO.systems.electricalRoutingM * 32.18) / 37.57,
     avionicsUninstalledKg: 600, // допущение
   },
   weights: {
-    mtowKg: 61235, // 135 000 lb (2.1.6)
+    mtowKg: 62142, // 137 000 lb (2.1.6, первая колонка CFM56-3B2)
     mlwKg: 51710, // 114 000 lb
     mzfwKg: 48308, // 106 500 lb
+    maxPayloadKg: 15404, // 33 960 lb, конструктивный предел из той же колонки
     ultimateLoadFactor: 3.75,
     landingLoadFactor: 4.5,
     operatorItemsKg: Math.round((A320CEO.weights.operatorItemsKg * 128) / 180), // ∝ местам, допущение
@@ -102,6 +104,9 @@ export const B737_300: AircraftDefinition = {
 
 /** OEW 737-300 при этих массах — 72 540 lb (2.1.6, смешанная компоновка). */
 export const B737_300_OEW_KG = Math.round(72540 * LB);
+
+/** Опорная плотность по паре масса/объём используемого топлива в той же колонке ACAP. */
+export const B737_300_FUEL_KG_PER_L = 17636 / B737_300.systems.fuelVolumeL;
 
 /**
  * Миссия графиков Boeing: «domestic reserves», крейсер на режиме максимальной дальности на FL310/350.

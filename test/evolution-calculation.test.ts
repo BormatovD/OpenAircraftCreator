@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { A320CEO, A320NEO } from "../src/aircraft/a320.ts";
+import { B737_300 } from "../src/aircraft/b737.ts";
+import { B737_800 } from "../src/aircraft/b737ng.ts";
 import { B737_8 } from "../src/aircraft/b737max.ts";
 import { contextFor } from "../src/aircraft/contextFor.ts";
 import { layoutFor, withCabinLayout } from "../src/integration/flightcost.ts";
@@ -126,4 +128,31 @@ test("the A320 pilot carries the full common mission and separates both levers f
   assert.ok(neoFuel < ceoFuel);
   assert.ok(harnessFuel < neoFuel && compositeFuel < neoFuel);
   assert.ok(combinedFuel < harnessFuel && combinedFuel < compositeFuel);
+});
+
+test("the documented 737 variants fly the same mission and expose a shared cabin limit", () => {
+  const models = [
+    { definition: B737_300, layoutId: "b733-128" },
+    { definition: B737_800, layoutId: "b738-162" },
+    { definition: B737_8, layoutId: "b38m-178" },
+  ];
+  const cases = models.map(({ definition, layoutId }) => {
+    const layout = layoutFor(definition.id, layoutId) ?? definition.cabinLayout;
+    assert.equal(layout?.id, layoutId);
+    return { key: definition.id, definition: withCabinLayout(definition, layout!), values: {}, mode: "fixed" as const };
+  });
+  const result = evaluateEvolutionComparison(cases, DEFAULT_EVOLUTION_MISSION);
+  for (const row of result) {
+    assert.ok("metrics" in row, row.key);
+    assert.equal(row.metrics.feasible, true, row.key);
+    assert.equal(row.metrics.carriedPassengers, DEFAULT_EVOLUTION_MISSION.passengers);
+    assert.equal(row.metrics.carriedPayloadKg, 12000);
+    assert.equal(row.metrics.requestedDistanceNm, DEFAULT_EVOLUTION_MISSION.distanceNm);
+    assert.ok(row.metrics.tripFuelKg > 0);
+  }
+  const overloaded = evaluateEvolutionComparison(cases, { ...DEFAULT_EVOLUTION_MISSION, passengers: 129 });
+  assert.ok(overloaded.every(row => "metrics" in row));
+  assert.deepEqual(overloaded.map(row => row.metrics.feasible), [false, true, true]);
+  assert.equal(overloaded[0].metrics.constraints.find(check => check.id === "cabin-seats")?.status, "violation");
+  assert.equal(overloaded[0].metrics.fuelPerPassengerPer100KmKg, undefined);
 });

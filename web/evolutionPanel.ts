@@ -35,6 +35,7 @@ interface NamedCase extends EvolutionCase {
 interface Comparison {
   cases: NamedCase[];
   packageGroups?: string[];
+  resultNote?: string;
 }
 
 const format = (value: number, digits = 0) => new Intl.NumberFormat("ru-RU", {
@@ -205,10 +206,15 @@ function differences(comparison: Comparison, results: EvolutionCaseResult[]): HT
     return result && "metrics" in result && result.metrics.feasible ? result.metrics.tripFuelKg : undefined;
   };
   if (!comparison.packageGroups) {
-    const previous = fuel(comparison.cases[0].key);
-    const next = fuel(comparison.cases[1].key);
-    if (previous !== undefined && next !== undefined) {
-      summary.append(node("p", `Изменение расхода на рейс · ${signedKg(next - previous)}.`));
+    const cases = comparison.cases;
+    for (let index = 1; index < cases.length; index++) {
+      const previous = cases[index - 1];
+      const next = cases[index];
+      const fromFuel = fuel(previous.key);
+      const toFuel = fuel(next.key);
+      if (fromFuel === undefined || toFuel === undefined) continue;
+      const label = cases.length > 2 ? `${previous.label} → ${next.label}` : "Изменение расхода на рейс";
+      summary.append(node("p", `${label} · ${signedKg(toFuel - fromFuel)}.`));
     }
     return summary;
   }
@@ -336,10 +342,11 @@ export function mountEvolutionPanel(options: EvolutionPanelOptions) {
         schemaVersion: 1, modelRevision: options.modelRevision,
         lineId: comparedLine, stageId: comparedStage,
         mission: comparisonMission, policy: EVOLUTION_POLICY,
-        createdAt: new Date().toISOString(), sources, cases: comparison.cases, results,
+        createdAt: new Date().toISOString(), sources, note: comparison.resultNote, cases: comparison.cases, results,
       };
       resultBox.replaceChildren(
         heading("evolution-results-heading", "Результаты общей миссии"),
+        ...(comparison.resultNote ? [node("p", comparison.resultNote, "evolution-note")] : []),
         resultsTable(comparison.cases, results),
         differences(comparison, results),
         resultsDetails(comparison.cases, results),
@@ -512,6 +519,14 @@ export function mountEvolutionPanel(options: EvolutionPanelOptions) {
       return;
     }
     comparisonBox.replaceChildren(heading("evolution-comparison-heading", "Сравнение конфигураций"));
+    const path = line.comparisonPath;
+    if (path?.stageIds.includes(stage.id) && path.stageIds.slice(1).every((id, i) => line.comparisons.some(pair =>
+      pair.fromStageId === path.stageIds[i] && pair.toStageId === id && pair.status === "model-comparison"))) {
+      comparisonBox.append(action("Сравнить три поколения", () => runComparison({
+        cases: path.stageIds.map(id => namedCase(line.stages.find(item => item.id === id)!, id)),
+        resultNote: path.resultNote,
+      }), true));
+    }
     for (const pair of available) {
       const from = line.stages.find(item => item.id === pair.fromStageId)!;
       const to = line.stages.find(item => item.id === pair.toStageId)!;
@@ -523,6 +538,7 @@ export function mountEvolutionPanel(options: EvolutionPanelOptions) {
         const label = pair.status === "parallel" ? "Сравнить исполнения" : "Сравнить на общей миссии";
         comparisonBox.append(action(label, () => runComparison({
           cases: [namedCase(from, from.id), namedCase(to, to.id)],
+          resultNote: path?.resultNote,
         }), true));
       }
     }

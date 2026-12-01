@@ -8,11 +8,11 @@ import { highLiftPerf } from "../highlift.ts";
 import { takeoffThrustN } from "../thrust.ts";
 import { A320_CONTEXT } from "./a320Context.ts";
 import { A320NEO } from "./a320.ts";
-import { B737_300, CLASSIC_COWL } from "./b737.ts";
+import { B737_300, B737_300_FUEL_KG_PER_L, CLASSIC_COWL } from "./b737.ts";
 import { B737_8 } from "./b737max.ts";
 import maxShape from "../../data/ac/b737-8-shapes.json" with { type: "json" };
 import tuShape from "../../data/ac/tu214-shapes.json" with { type: "json" };
-import { B737_800, B737_800_NACELLE } from "./b737ng.ts";
+import { B737_800, B737_800_FUEL_KG_PER_L, B737_800_NACELLE } from "./b737ng.ts";
 import { b757NacelleFor } from "./b757.ts";
 import { comparisonAssumptionsFor } from "./missionProfiles.ts";
 import { TU214_OPERATIONAL_CD0_FACTOR, TU214_PS90A, TU214_PUBLISHED_LIMIT } from "./tu214.ts";
@@ -36,8 +36,11 @@ export function contextFor(def: AircraftDefinition): EvalContext {
   c = {
     ...A320_CONTEXT,
     aero: tu214WorkingAirframe ? { ...aero, cd0Factor: aero.cd0Factor! * TU214_OPERATIONAL_CD0_FACTOR } : aero,
-    // Ту-214: 35 710 кг баки при плотности 0,78 кг/л; для A320 — прежние 0,785.
-    fuelDensityKgL: def.shapeSet === "tu214" ? 0.78 : A320_CONTEXT.fuelDensityKgL,
+    // Для Classic и NG берём массу и объём из соответствующей колонки ACAP.
+    // Ту-214: 35 710 кг баки при плотности 0,78 кг/л.
+    fuelDensityKgL: def.id === B737_300.id ? B737_300_FUEL_KG_PER_L
+      : def.id === B737_800.id ? B737_800_FUEL_KG_PER_L
+      : def.shapeSet === "tu214" ? 0.78 : A320_CONTEXT.fuelDensityKgL,
     assumptions: comparisonAssumptionsFor(def),
     constraintsRef: {
       ...r,

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { contextFor } from "../src/aircraft/contextFor.ts";
 import { cabinRowsFor, layoutFor, seatsInLayout } from "../src/integration/flightcost.ts";
 import { AIRCRAFT_CHOICES } from "../web/aircraftCatalog.ts";
 import { CONTROLS } from "../web/controls.ts";
@@ -44,7 +45,7 @@ test("comparison gates preserve catalog access without publishing unresolved his
       if (comparison.status === "model-comparison") {
         assert.equal(from.kind, "catalog");
         assert.equal(to.kind, "catalog");
-        assert.equal(from.configuration?.layoutId, to.configuration?.layoutId);
+        if (line.id !== "b737") assert.equal(from.configuration?.layoutId, to.configuration?.layoutId);
       }
       if (comparison.status === "parallel") {
         assert.equal(from.relationship, "parallel");
@@ -56,13 +57,30 @@ test("comparison gates preserve catalog access without publishing unresolved his
   const sharklet = a320.stages.find(stage => stage.id === "a320ceo-sharklet")!;
   assert.equal(sharklet.aircraftId, undefined);
   assert.equal(a320.comparisons.find(comparison => comparison.toStageId === sharklet.id)?.status, "withheld");
+});
+
+test("the 737 evolution path exposes two evidenced comparisons with documented configurations", () => {
   const b737 = EVOLUTION_LINES.find(line => line.id === "b737")!;
-  assert.ok(b737.comparisons.every(comparison => comparison.status === "withheld"));
-  for (const id of ["b737-300", "b737-800"]) {
-    const stage = b737.stages.find(stage => stage.id === id)!;
-    assert.equal(stage.aircraftId, id);
-    assert.equal(stage.provenance.status, "exploratory");
-    assert.ok(stage.provenance.nextStep);
+  const path = b737.comparisonPath!;
+  assert.deepEqual(path.stageIds, ["b737-300", "b737-800", "b737-8"]);
+  assert.match(path.resultNote, /Резервы/);
+  const stages = path.stageIds.map(id => b737.stages.find(stage => stage.id === id)!);
+  assert.deepEqual(stages.map(stage => stage.configuration?.layoutId), ["b733-128", "b738-162", "b38m-178"]);
+  assert.deepEqual(stages.map(stage => stage.provenance.status), ["matched", "matched", "exploratory"]);
+  const classic = AIRCRAFT_CHOICES["b737-300"].definition;
+  assert.equal(classic.engine.name, "CFM56-3B2");
+  assert.deepEqual(
+    [classic.weights.mtowKg, classic.weights.mlwKg, classic.weights.mzfwKg, classic.weights.maxPayloadKg],
+    [62142, 51710, 48308, 15404],
+  );
+  assert.equal(classic.systems.fuelTanks, 4);
+  assert.equal(classic.systems.fuelVolumeL, 21964);
+  assert.equal(classic.systems.fuelVolumeL * contextFor(classic).fuelDensityKgL, 17636);
+  const ng = AIRCRAFT_CHOICES["b737-800"].definition;
+  assert.equal(ng.systems.fuelVolumeL * contextFor(ng).fuelDensityKgL, 20897);
+  for (let i = 1; i < stages.length; i++) {
+    assert.ok(b737.comparisons.some(pair => pair.fromStageId === stages[i - 1].id &&
+      pair.toStageId === stages[i].id && pair.status === "model-comparison"));
   }
 });
 

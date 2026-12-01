@@ -46,7 +46,10 @@ export const B737_800: AircraftDefinition = {
     fuelVolumeL: 26024, cargoMassKg: Math.round(45.1 * 160),
   },
   weights: {
-    ...B737_8.weights, mtowKg: 79015, mlwKg: 66360, mzfwKg: 62731,
+    ...B737_8.weights, mtowKg: 79015, mlwKg: 66360, mzfwKg: 62731, maxPayloadKg: 21318,
     operatorItemsKg: Math.round(A320CEO.weights.operatorItemsKg * 162 / 180),
   },
 };
+
+/** Boeing D6-58325-7 Rev C §2.1.3, usable fuel of the passenger 737-800W. */
+export const B737_800_FUEL_KG_PER_L = 20897 / B737_800.systems.fuelVolumeL;
