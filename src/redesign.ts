@@ -35,6 +35,8 @@ function scaleWingArea(d: AircraftDefinition, k: number): AircraftDefinition {
 export interface DesignMission {
   payloadKg: number;
   rangeNm: number;
+  /** Для явной сравнительной миссии сохраняем MLW/MTOW базового самолёта и соблюдаем MLW. */
+  limitLandingMass?: boolean;
 }
 
 /** Масштабирует самолёт под новое MTOW при той же нагрузке на крыло, удлинении и тяговооружённости. */
@@ -84,7 +86,8 @@ function missionTakeoffFuel(def: AircraftDefinition, levers: Lever[], ctx: EvalC
   const zfw = oewKg + mission.payloadKg;
   // Ищем потребность до изменения размеров баков и самолёта.
   const solved = solveMissionFuel(aero, engine, as, zfw, def.weights.mtowKg, mission.rangeNm);
-  return { fuel: solved.takeoffFuelKg, taxi: as.taxiFuelKg, feasible: solved.result.feasible };
+  return { fuel: solved.takeoffFuelKg, taxi: as.taxiFuelKg, feasible: solved.result.feasible,
+    landingMassKg: solved.result.trip.landingMassKg };
 }
 
 export function redesign(
@@ -109,12 +112,15 @@ export function redesign(
   for (; i < 60; i++) {
     const def = resize(ref, mtow);
     const oew = computeMasses(def, ctx.calibration, levers).oewKg;
-    const { fuel, taxi, feasible } = missionTakeoffFuel(def, levers, ctx, mission, oew);
+    const { fuel, taxi, feasible, landingMassKg } = missionTakeoffFuel(def, levers, ctx, mission, oew);
     if (!feasible) break;
     // Объём баков растёт как (MTOW / MTOW_ref)^1,5. У лёгкого самолёта
     // дальность может ограничивать именно объём, даже при свободной взлётной массе.
     const tankMtow = ref.weights.mtowKg * ((fuel + taxi) / (ref.systems.fuelVolumeL * ctx.fuelDensityKgL)) ** (2 / 3);
-    const next = Math.max(oew + mission.payloadKg + fuel, tankMtow);
+    // Учитываем массу в пункте назначения после рейсового топлива, с остатком резервов.
+    // MLW в resize() растёт пропорционально MTOW; выражаем ограничение в той же переменной.
+    const landingMtow = mission.limitLandingMass ? landingMassKg * ref.weights.mtowKg / ref.weights.mlwKg : 0;
+    const next = Math.max(oew + mission.payloadKg + fuel, tankMtow, landingMtow);
     if (!Number.isFinite(next) || next > 3 * ref.weights.mtowKg || next < 0.3 * ref.weights.mtowKg) break;
     if (Math.abs(next - mtow) < 0.01) {
       converged = true;
