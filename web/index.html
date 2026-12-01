@@ -19,6 +19,7 @@
       </div>
       <nav class="views" aria-label="Разделы">
         <a href="#" id="nav-model" aria-current="page">Модель</a>
+        <a href="#evolution" id="nav-evolution" aria-controls="evolution-panel">Эволюция</a>
         <a href="#method" id="nav-method">Как рассчитано</a>
       </nav>
       <button type="button" id="mobile-options" class="mobile-options" aria-expanded="false" aria-controls="mobile-settings-panel">Настройки</button>
@@ -220,6 +221,33 @@
           </div>
         </div>
       </section>
+    </aside>
+
+    <aside id="evolution-panel" class="evolution-panel" aria-labelledby="evolution-heading" hidden>
+      <header class="evolution-heading">
+        <h2 id="evolution-heading">Эволюция самолёта</h2>
+        <a class="evolution-close" href="#" aria-label="Закрыть раздел «Эволюция»">×</a>
+      </header>
+      <div id="evolution-family" class="evolution-families" role="group" aria-label="Тип самолёта"></div>
+      <div id="evolution-stages" class="evolution-stages" role="group" aria-label="Этапы эволюции"></div>
+      <section id="evolution-stage" class="evolution-section" aria-labelledby="evolution-stage-heading"></section>
+      <details class="evolution-section evolution-mission" id="evolution-mission">
+        <summary><strong>Общая миссия</strong><span id="evolution-mission-summary"></span></summary>
+        <form id="evolution-mission-form">
+          <div class="evolution-fields">
+            <label>Дальность, NM<input type="number" name="distanceNm" min="1" step="any" required></label>
+            <label>Пассажиры<input type="number" name="passengers" min="0" step="1" required></label>
+            <label>Масса пассажира с багажом, кг<input type="number" name="massPerPaxKg" min="1" step="any" required></label>
+            <label>Груз, кг<input type="number" name="cargoKg" min="0" step="any" required></label>
+            <label>Крейсерское число Маха<input type="number" name="cruiseMach" min="0.70" max="0.84" step="any" required></label>
+          </div>
+          <p id="evolution-policy" class="evolution-note"></p>
+          <button type="submit" class="evolution-action">Применить миссию</button>
+        </form>
+      </details>
+      <section id="evolution-comparison" class="evolution-section" aria-labelledby="evolution-comparison-heading" hidden></section>
+      <div class="evolution-feedback" role="status" aria-live="polite" aria-atomic="true" id="evolution-status"></div>
+      <section id="evolution-results" class="evolution-section" aria-labelledby="evolution-results-heading" hidden></section>
     </aside>
 
     <article id="method" class="method" hidden></article>
