@@ -49,6 +49,10 @@ export interface EvolutionLine {
   label: string;
   stages: readonly EvolutionStage[];
   comparisons: readonly EvolutionComparison[];
+  comparisonPath?: {
+    stageIds: readonly string[];
+    resultNote: string;
+  };
   baselineIds: readonly string[];
   defaultBaselineId: string;
 }
@@ -291,44 +295,49 @@ const b737 = [
     [boeingHistory737], { status: "archive", detail: "Первое семейство 737. Данные в каталоге начинаются с Classic." }),
   catalog({
     id: "b737-300", label: "1984 · 737-300 Classic", model: "737-300 · без законцовок",
-    weightVariant: "135 000 lb · смешанные исходные данные", layoutId: "b733-128", parts: partsEngine,
-    description: "FAA сертифицировала 737-300 в 1984 году. В расчётном каталоге установлен CFM56-3B2. Весовые и топливные данные взяты из разных колонок ACAP.",
+    weightVariant: "137 000 lb · задний бак 500 US gal", layoutId: "b733-128", parts: partsEngine,
+    description: "FAA сертифицировала 737-300 в 1984 году. В сравнении используется вариант с CFM56-3B2, 128 местами и дополнительным баком в заднем грузовом отсеке.",
     sources: [{
       label: "Boeing D6-58325-6 · 737 Classic ACAP, ред. E",
-      detail: "§ 2.1.6, PDF 27. Аудит колонок docs/AC_SOURCE_REVIEW.md.",
+      detail: "§ 2.1.6, PDF 27, первая колонка CFM56-3B2. Салон на 128 мест в § 2.4.7.",
+      url: "https://www.boeing.com/content/dam/boeing/v2/airports/acaps/737CL_REV_E.pdf#page=27",
     }, {
       label: "Boeing D6-27370-400E-TBCE · sample FCOM",
-      detail: "Rev 20, PD.TOC.0.1–3. Применимость проверена в docs/FCOM_BOEING_737_REVIEW.md.",
+      detail: "Тяговый класс 3_22K. Источник используется для справки и не подтверждает конкретный бак и салон.",
     }, {
       label: "FAA · сертификация 737-300",
       detail: "Таблица A-1, сертификат A16WE, 14 ноября 1984 года.",
       url: "https://www.faa.gov/sites/faa.gov/files/2022-11/Review%20of%20Takeoff%20Configuration%20Warning%20Systems%20on%20Large%20Jet%20Transports.pdf#page=33",
     }],
     provenance: {
-      status: "exploratory",
-      detail: "Массы 135 000/114 000/106 500 lb соответствуют CFM56-3B1 и баку 810 US gal (23 168 л). В текущей модели CFM56-3B2, 20 102 л и другой грузовой объём. FCOM указывает тяговый класс 3_22K.",
-      nextStep: "Выбрать одну колонку по двигателю, массам и бакам. Проверить тот же комплект по независимым таблицам рейсового топлива и ожидания.",
+      status: "matched",
+      detail: "ACAP связывает максимальные массы 62 142 / 51 710 / 48 308 кг, бак 21 964 л и грузовой объём 26,0 м³ в одном исполнении. График нагрузка–дальность охватывает несколько конфигураций Classic.",
     },
   }),
   catalog({
     id: "b737-800", label: "1998 · 737-800 Next-Generation", model: "737-800W · blended winglets",
     weightVariant: "174 200 lb", layoutId: "b738-162", parts: ["engines", "nacelles", "wing.box", "wingtips"],
-    description: "Первая поставка 737-800 состоялась в 1998 году. В модели установлены CFM56-7B26 и законцовки blended winglets. Для контроля нужны данные именно этого исполнения.",
+    description: "Первая поставка 737-800 состоялась в 1998 году. В модели установлены CFM56-7B26 и законцовки blended winglets. Крейсерский и рейсовый расходы сверены по таблицам Boeing для исполнения с этими законцовками и двигателями.",
     sources: [{
       label: "Boeing D6-58325-7 · 737NG ACAP, ред. C",
-      detail: "§ 2.1.3, пассажирский 737-800W, 174 200 lb. Расчётное определение src/aircraft/b737ng.ts.",
+      detail: "§ 2.1.3, PDF 25. Пассажирский 737-800W, 174 200 lb. Салон модели на 162 места, в колонке Boeing указан типовой на 160.",
+      url: "https://www.boeing.com/content/dam/boeing/v2/airports/acaps/737NG_REV_C.pdf#page=25",
     }, {
-      label: "Boeing D6-27370-TBC · sample FCOM",
-      detail: "Rev 22, PD.31.3 и PI.31.2–8. Разбор применимости docs/FCOM_BOEING_737_REVIEW.md.",
+      label: "Boeing / Ryanair · FCOM 737-800W / CFM56-7B26",
+      detail: "D6-27370-8AS-RYR(AS), 18.10.2018. PI.21.2 — расход крейсера, PD.21.3 — рейсовое топливо.",
+      url: "https://flightcrewsim.com/public_downloads/ryanair-737-700-800-fcom-rev-30.pdf#page=796",
+    }, {
+      label: "Boeing / Copa · гарантии крейсерской дальности",
+      detail: "Соглашение 6-1162-MJB-0017, приложение § 2. 737-800 с законцовками, CFM56-7B26, 174 200 lb.",
+      url: "https://www.sec.gov/Archives/edgar/data/1345105/000095012305014302/y12303a1exv10w25.txt",
     }, {
       label: "Boeing · первая поставка 737-800",
       detail: "Апрель 1998 года, Hapag-Lloyd.",
       url: "https://boeing.mediaroom.com/1998-04-23-First-Boeing-Next-Generation-737-800-Goes-To-Hapag-Lloyd",
     }],
     provenance: {
-      status: "exploratory",
-      detail: "Суффикс двигателя в FCOM совпадает, а исполнение законцовок и массовая колонка для 737-800W не установлены. КПД ступеней цикла в модели взяты по аналогу.",
-      nextStep: "Установить применимость контрольных таблиц к 737-800W/CFM56-7B26 с данной весовой колонкой. Независимо сверить расход крейсера, топлива рейса и снижения.",
+      status: "matched",
+      detail: "Расход модели проверен по крейсерским точкам PI.21.2 и по полным рейсам 600–1 600 NM из PD.21.3. Сравнение использует общую физическую модель; фазовый расход и полётные пределы остаются оценками.",
     },
   }),
   catalog({
@@ -346,7 +355,7 @@ const b737 = [
     provenance: {
       status: "exploratory",
       detail: "Массы, количество кресел и ёмкость баков сверены с ACAP. Схема салона плановая. В исходной таблице масса OEW не указана.",
-      nextStep: "Получить OEW для выбранного салона и завершить независимую проверку сопоставимого 737-800W.",
+      nextStep: "Уточнить OEW для выбранного салона и независимо проверить рейсовый расход MAX.",
     },
   }),
   future("b737"),
@@ -444,12 +453,16 @@ export const EVOLUTION_LINES: readonly EvolutionLine[] = [
   },
   {
     id: "b737", label: "Boeing 737", stages: b737,
+    comparisonPath: {
+      stageIds: ["b737-300", "b737-800", "b737-8"],
+      resultNote: "Рейсовое топливо — инженерная оценка для общей миссии. Небольшие разницы могут укладываться в разброс модели. Резервы и полная заправка рассчитаны по общим допущениям.",
+    },
     comparisons: [{
-      fromStageId: "b737-300", toStageId: "b737-800", status: "withheld",
-      detail: "Данные Classic смешивают разные массовые и топливные комплектации. Для NG нужна независимая проверка точного исполнения 737-800W.",
+      fromStageId: "b737-300", toStageId: "b737-800", status: "model-comparison",
+      detail: "Classic с CFM56-3B2 и NG с CFM56-7B26 в зафиксированных конфигурациях.",
     }, {
-      fromStageId: "b737-800", toStageId: "b737-8", status: "withheld",
-      detail: "Историческое сравнение ждёт проверки 737-800W по применимым таблицам рейсового расхода и фаз.",
+      fromStageId: "b737-800", toStageId: "b737-8", status: "model-comparison",
+      detail: "NG с blended winglets и MAX 8 с LEAP-1B. В оценку входят двигатель, аэродинамика и масса всей конфигурации.",
     }],
     baselineIds: ["b737-8"], defaultBaselineId: "b737-8",
   },
