@@ -3,29 +3,10 @@ import { a320FlightDisplays } from "./a320FlightDisplays.ts";
 import { a320FlightDeckStations } from "./a320FlightDeckStations.ts";
 import { a320CenterPedestal } from "./a320CenterPedestal.ts";
 import { fuselageHalfWidthAt, type FuselageShape } from "./shapes.ts";
-import { compactDetails } from "./systemDetails.ts";
-
-type Surface = [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3];
-type DeckRole = "panel" | "seats" | "sidesticks" | "pedestal" | "floor" | "windowFrame" | "liner";
+import { deckSurface as surface, deckMeshes, type FlightDeck } from "./flightDeckMesh.ts";
 
 const FLOOR_Y = -.52;
 const point = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-
-function surface(corners: Surface, tone: string): THREE.BufferGeometry {
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.Float32BufferAttribute(corners.flatMap(p => p.toArray()), 3));
-  geometry.setAttribute("uv", new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
-  geometry.setIndex([0, 1, 2, 0, 2, 3]);
-  geometry.computeVertexNormals();
-  geometry.userData.tone = tone;
-  return geometry;
-}
-
-function batch(role: DeckRole, geometry: THREE.BufferGeometry[]): THREE.BufferGeometry[] {
-  const merged = compactDetails(geometry, true);
-  for (const g of merged) g.userData.cockpitRole = role;
-  return merged;
-}
 
 /** Recessed frames and interior lining for the cutaway. The outer nose keeps its own glazing. */
 function flightDeckWindows(fuselage: FuselageShape) {
@@ -46,13 +27,13 @@ function flightDeckWindows(fuselage: FuselageShape) {
     for (let pane = 0; pane < posts.length - 1; pane++) {
       const [lowerA, upperA] = posts[pane];
       const [lowerB, upperB] = posts[pane + 1];
-      const outline: Surface = [lowerA, lowerB, upperB, upperA];
+      const outline = [lowerA, lowerB, upperB, upperA] as const;
       if (pane === 3) {
         liner.push(surface(outline, "cockpitSlate"));
       } else {
         const sample = (u: number, v: number) => lowerA.clone().lerp(lowerB, u)
           .lerp(upperA.clone().lerp(upperB, u), v);
-        const aperture: Surface = [sample(.07, .11), sample(.94, .10), sample(.91, .88), sample(.075, .89)];
+        const aperture = [sample(.07, .11), sample(.94, .10), sample(.91, .88), sample(.075, .89)] as const;
         const rim = pane === 0 ? frames : liner;
         for (let i = 0; i < outline.length; i++) {
           const next = (i + 1) % outline.length;
@@ -81,7 +62,7 @@ function flightDeckWindows(fuselage: FuselageShape) {
   return { frames, liner };
 }
 
-export function a320FlightDeck(fuselage: FuselageShape) {
+export function a320FlightDeck(fuselage: FuselageShape): FlightDeck {
   const { seats, sidesticks } = a320FlightDeckStations();
   const { frames, liner } = flightDeckWindows(fuselage);
   const frontFloor = fuselageHalfWidthAt(fuselage, 1.43, FLOOR_Y) - .095;
@@ -94,15 +75,15 @@ export function a320FlightDeck(fuselage: FuselageShape) {
   ], "cockpitFloor");
   return {
     // In scene coordinates the port seat is on +Z when facing the nose (−X).
-    captainEye: point(3.28, .672, .73),
+    captainView: { eye: point(3.28, .672, .73), direction: point(-1, -.44, -.18) },
     geometry: [
-      ...batch("panel", a320FlightDisplays()),
-      ...batch("seats", seats),
-      ...batch("sidesticks", sidesticks),
-      ...batch("pedestal", a320CenterPedestal()),
-      ...batch("floor", [floor]),
-      ...batch("windowFrame", frames),
-      ...batch("liner", liner),
+      ...deckMeshes("panel", a320FlightDisplays()),
+      ...deckMeshes("seats", seats),
+      ...deckMeshes("sidesticks", sidesticks),
+      ...deckMeshes("pedestal", a320CenterPedestal()),
+      ...deckMeshes("floor", [floor]),
+      ...deckMeshes("windowFrame", frames),
+      ...deckMeshes("liner", liner),
     ],
   };
 }

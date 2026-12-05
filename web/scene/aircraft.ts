@@ -11,7 +11,7 @@ import { B737_300 } from "../../src/aircraft/b737.ts";
 import { A320CEO, A320NEO } from "../../src/aircraft/a320.ts";
 import { B737_8 } from "../../src/aircraft/b737max.ts";
 import { leadingEdge737 } from "./leadingEdge737.ts";
-import { B737_800_NACELLE } from "../../src/aircraft/b737ng.ts";
+import { B737_800, B737_800_NACELLE } from "../../src/aircraft/b737ng.ts";
 import { pylonFor } from "./pylonPackages.ts";
 import { cowlDoors, installationGeometry, isSuspensionHardware } from "./pylonGeometry.ts";
 import { fleetMountTravel } from "./fleetClearance.ts";
@@ -24,6 +24,10 @@ import { boeing737StowAngle } from "./boeing737Gear.ts";
 import { mainLandingGear, noseLandingGear } from "./landingGear.ts";
 import { cockpitGlazing } from "./cockpit.ts";
 import { a320FlightDeck } from "./a320FlightDeck.ts";
+import { b737FlightDeck } from "./b737FlightDeck.ts";
+import { b757FlightDeck } from "./b757FlightDeck.ts";
+import { tu214FlightDeck } from "./tu214FlightDeck.ts";
+import type { CaptainView } from "./flightDeckMesh.ts";
 import { fleetCabin } from "./fleetCabin.ts";
 import { tu214Cabin } from "./tu214Cabin.ts";
 import type { PassengerCabinLayout } from "./passengerCabin.ts";
@@ -73,12 +77,13 @@ export interface Part {
 
 export interface AircraftModel {
   root: THREE.Group;
+  aircraftId: string;
   /** Передняя кромка крыла у борта — для аварийных выходов на текстуре. */
   wingLeX: number;
   /** Развёртка киля (u, v) → точка вида сбоку AC (x, y) — для логотипа окраски. */
   finXY: (u: number, v: number) => [number, number];
   cabin: PassengerCabinLayout;
-  captainEye?: THREE.Vector3;
+  captainView?: CaptainView;
   apu: { name: string; note: string; direction: THREE.Vector3 };
   parts: Map<string, Part>;
   groundY: number;
@@ -875,6 +880,14 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
     });
     for (const seg of shells) {
       seg.geometry.userData.installationRole ??= "skin";
+      if (seg.id === "fanCowl" || (seg.id === "reverser" && !seg.geometry.userData.tone)) {
+        const position = seg.geometry.getAttribute("position");
+        const uv = new Float32Array(position.count * 2);
+        for (let i = 0; i < position.count; i++) {
+          uv[i * 2 + 1] = (1 - position.getY(i) / R) / 2;
+        }
+        seg.geometry.setAttribute("uv1", new THREE.BufferAttribute(uv, 2));
+      }
       seg.geometry.translate(nacX, axisY, side * engZ);
       const motion = seg.geometry.userData.reverserMotion;
       if (motion && (motion.role === "sleeve" || motion.role === "blocker")) {
@@ -1110,7 +1123,12 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
 
   // ——— Бортовые системы (внутри фюзеляжа, при разлёте поднимаются над ним ярусами) ———
   add("avionics", avionicsRack(2.95), v3(0, 6.5, 0), v3(-1, 1, -1.5));
-  const flightDeck = def.id === A320CEO.id ? a320FlightDeck(f) : undefined;
+  const flightDeck = def.id === A320CEO.id ? a320FlightDeck(f)
+    : def.id === B737_300.id ? b737FlightDeck(f, "classic")
+    : def.id === B737_800.id ? b737FlightDeck(f, "ng")
+    : def.id === B737_8.id ? b737FlightDeck(f, "max")
+    : def.id === B757_RB211.id || def.id === B757_PW2037.id ? b757FlightDeck(f)
+    : SH.id === "tu214" ? tu214FlightDeck(f) : undefined;
   add("instruments", flightDeck?.geometry ?? instrumentPanel(3.0), v3(-1.5, 8.2, 0), v3(-1.2, 1, 1.5));
   add("electrical.generation", electricalBay(5.4), v3(0, 6.5, 0), v3(0, 1, 1.8));
   // Бортовая кабельная сеть: трассы жгутов (над потолком салона, под полом, в крыло к двигателю, в киль, в нос),
@@ -1245,7 +1263,7 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
     harnessStrands = strands;
     return true;
   }
-  const model: AircraftModel = { root, parts, cabin: cabin.layout, captainEye: flightDeck?.captainEye,
+  const model: AircraftModel = { root, parts, aircraftId: def.id, cabin: cabin.layout, captainView: flightDeck?.captainView,
     apu: apuInfo, groundY, lengthM: L, wingLeX: wingRoot.x, finXY, updateHarness };
   cabinGeometry.set(model, { key, geometry: cabin });
   return model;

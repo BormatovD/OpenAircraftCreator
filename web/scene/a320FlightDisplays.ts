@@ -1,18 +1,11 @@
 import * as THREE from "three";
+import { flightDisplayGeometry, type DisplayDrawing } from "./flightDeckDisplay.ts";
 
 type Point2 = [number, number];
 type Point3 = [number, number, number];
 type Tone = "cockpitSlate" | "cockpitFace" | "cockpitTrim" | "cockpitGrip" |
-  "cockpitMark" | "cockpitAmber" | "cockpitRed" | "cockpitDisplay";
+  "cockpitMark" | "cockpitAmber" | "cockpitRed";
 type Panel = (y: number, z: number) => number;
-
-// X increases aft. From the flight crew's side, screen coordinates increase rightward (-Z) and up (+Y).
-type Display = {
-  polygon: (points: Point2[], color: number) => void;
-  rect: (left: number, bottom: number, right: number, top: number, color: number) => void;
-  line: (from: Point2, to: Point2, width: number, color: number) => void;
-  arc: (u: number, v: number, radius: number, start: number, end: number, width: number, color: number) => void;
-};
 
 const phosphor = 0x80db99;
 const dimGreen = 0x427e59;
@@ -21,7 +14,7 @@ const cyan = 0x85c9e6;
 const amber = 0xe7be55;
 const ink = 0x111921;
 
-function primaryFlightDisplay(screen: Display) {
+function primaryFlightDisplay(screen: DisplayDrawing) {
   const { polygon, rect, line } = screen;
   rect(0, 0, 1, 1, ink);
   rect(.22, .21, .78, .81, 0x367dad);
@@ -50,7 +43,7 @@ function primaryFlightDisplay(screen: Display) {
   for (const u of [.345, .437, .545, .637]) rect(u, .107, u + .014, .135, white);
 }
 
-function navigationDisplay(screen: Display) {
+function navigationDisplay(screen: DisplayDrawing) {
   const { polygon, rect, line, arc } = screen;
   rect(0, 0, 1, 1, ink);
   const centerY = .16;
@@ -77,7 +70,7 @@ function navigationDisplay(screen: Display) {
   rect(.753, .087, .922, .103, dimGreen);
 }
 
-function engineDisplay(screen: Display) {
+function engineDisplay(screen: DisplayDrawing) {
   const { rect, line, arc } = screen;
   rect(0, 0, 1, 1, 0x101915);
   for (const u of [.284, .714]) {
@@ -96,7 +89,7 @@ function engineDisplay(screen: Display) {
   rect(.732, .141, .906, .159, phosphor);
 }
 
-function systemDisplay(screen: Display) {
+function systemDisplay(screen: DisplayDrawing) {
   const { rect, polygon, line } = screen;
   rect(0, 0, 1, 1, 0x101915);
   rect(.076, .879, .229, .902, cyan);
@@ -115,7 +108,7 @@ function systemDisplay(screen: Display) {
   rect(.078, .169, .923, .181, 0x49615a);
 }
 
-function standbyDisplay(screen: Display) {
+function standbyDisplay(screen: DisplayDrawing) {
   const { rect, line } = screen;
   rect(0, 0, 1, 1, ink);
   rect(.20, .195, .80, .80, 0x306d96);
@@ -202,65 +195,12 @@ export function a320FlightDisplays(): THREE.BufferGeometry[] {
     tile(shield, "cockpitMark", .302, side * .687, .005, .026, .009);
   }
 
-  function glass(panel: Panel, y: number, z: number, height: number, width: number, draw: (screen: Display) => void, offset = 0) {
-    const positions: number[] = [];
-    const colors: number[] = [];
-    const uvs: number[] = [];
-    const indices: number[] = [];
-    let depth = offset + .009;
-    const polygon = (points: Point2[], color: number) => {
-      const pigment = new THREE.Color(color);
-      const first = positions.length / 3;
-      for (const [u, v] of points) {
-        const py = y + (v - .5) * height;
-        const pz = z + (.5 - u) * width;
-        positions.push(panel(py, pz) + depth, py, pz);
-        uvs.push(u, v);
-        colors.push(pigment.r, pigment.g, pigment.b);
-      }
-      const contour = points.map(([u, v]) => new THREE.Vector2(u, v));
-      for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(contour, [])) {
-        indices.push(first + a, first + b, first + c);
-      }
-      depth += .00013;
-    };
-    const line = (from: Point2, to: Point2, weight: number, color: number) => {
-      const du = to[0] - from[0];
-      const dv = to[1] - from[1];
-      const scale = weight / (2 * Math.hypot(du, dv));
-      const nx = -dv * scale;
-      const ny = du * scale;
-      polygon([[from[0] - nx, from[1] - ny], [to[0] - nx, to[1] - ny],
-        [to[0] + nx, to[1] + ny], [from[0] + nx, from[1] + ny]], color);
-    };
-    draw({
-      polygon,
-      line,
-      rect: (left, bottom, right, top, color) => polygon([[left, bottom], [right, bottom], [right, top], [left, top]], color),
-      arc: (u, v, r, start, end, weight, color) => {
-        const count = Math.ceil((end - start) / 18);
-        const point = (angle: number, radius: number): Point2 => [u + Math.cos(angle) * radius, v + Math.sin(angle) * radius];
-        const outer: Point2[] = [];
-        const inner: Point2[] = [];
-        for (let i = 0; i <= count; i++) {
-          const angle = (start + (end - start) * i / count) * Math.PI / 180;
-          outer.push(point(angle, r + weight / 2));
-          inner.push(point(angle, r - weight / 2));
-        }
-        polygon([...outer, ...inner.reverse()], color);
-      },
-    });
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-    geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
-    geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
-    geometry.setIndex(indices);
-    geometry.computeVertexNormals();
-    add(geometry, "cockpitDisplay");
+  function glass(panel: Panel, y: number, z: number, height: number, width: number, draw: (screen: DisplayDrawing) => void) {
+    parts.push(flightDisplayGeometry(panel, y, z, height, width, draw));
   }
 
   // The four outer screens are co-planar with their neighboring pilot's instruments.
-  function unit(panel: Panel, y: number, z: number, height: number, width: number, draw: (screen: Display) => void) {
+  function unit(panel: Panel, y: number, z: number, height: number, width: number, draw: (screen: DisplayDrawing) => void) {
     tile(panel, "cockpitTrim", y, z, height + .029, width + .033, .003);
     tile(panel, "cockpitFace", y, z, height + .012, width + .014, .006);
     glass(panel, y, z, height, width, draw);

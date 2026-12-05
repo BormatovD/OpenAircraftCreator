@@ -309,10 +309,11 @@ export function fuselageGeometry(f: FuselageShape, segR = S().cockpit.planarGlaz
   return g;
 }
 
-/** Угол сечения (доля оборота v), на котором обшивка цилиндрической части проходит через высоту y. */
-export function sectionV(f: FuselageShape, y: number, side: 1 | -1): number {
-  const H = f.heightM / 2;
-  const a = sectionAngleForHeight(Math.max(-1, Math.min(1, y / H)));
+/** Угол развёртки на высоте y. Без станции x используется цилиндрическая часть. */
+export function sectionV(f: FuselageShape, y: number, side: 1 | -1, x?: number): number {
+  const { cy, hh } = x === undefined ? { cy: 0, hh: f.heightM / 2 }
+    : fuselageSection(f, Math.max(.0005, Math.min(f.lengthM - .02, x)));
+  const a = sectionAngleForHeight(Math.max(-1, Math.min(1, (y - cy) / hh)));
   const ang = side === 1 ? a : Math.PI - a;
   return (((ang / (Math.PI * 2)) % 1) + 1) % 1;
 }

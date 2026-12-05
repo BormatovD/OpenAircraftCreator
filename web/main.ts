@@ -25,12 +25,13 @@ import { engineDiagram } from "./engineDiagram.ts";
 import { applyReverserMotion, coreRadiusFor, lptStagesFor, nacelleStyleFor, type Spool } from "./scene/shapes.ts";
 import { scenarioFamily, CONTROLS, type Control, type Mode, SCENARIOS, type Values, controlsFor, defaults, isChanged, leversFor } from "./controls.ts";
 import { type AircraftModel, type Family, type Part, FAMILY, aircraftGeometryKey, buildAircraft, installedGroundClearance, installationLimits, partCenter } from "./scene/aircraft.ts";
+import type { CaptainView } from "./scene/flightDeckMesh.ts";
 import { applyGearBracePose } from "./scene/landingGear.ts";
 import { applyGearBayPose, gearLegTravel } from "./scene/gearBay.ts";
 import { applyHighLiftHinge, type HighLiftHinge } from "./scene/highLiftHinge.ts";
 import { Environment, PHASES, type Phase } from "./scene/environment.ts";
-import { LIVERIES, NO_LIVERY, PLAIN_FIN, finLiveryTexture, liveryById } from "./scene/livery.ts";
-import { fuselageTexture, htailTexture, wingTexture } from "./scene/textures.ts";
+import { NO_LIVERY, PLAIN_FIN, finLiveryTexture, liveriesFor, liveryById, selectedLiveryId } from "./scene/livery.ts";
+import { fuselageTexture, htailTexture, nacelleBandTexture, wingTexture } from "./scene/textures.ts";
 import { finishForTone, technicalRelief, TECHNICAL_RELIEF_SCALE_M } from "./scene/technicalFinish.ts";
 import { FRA_BCN_NM, flightCostRouteAtLoad } from "../src/integration/flightcostRoute.ts";
 import { FC_ORIGIN, FC_PROTOCOL, FC_VERSION, PRESETS, flightCostDesign, layoutFor, presetFor, resolveFlightCostAircraft, withCabinLayout, routeModelFor } from "../src/integration/flightcost.ts";
@@ -122,7 +123,7 @@ const state = {
   hovered: null as string | null,
   busy: false,
   spin: true,
-  livery: NO_LIVERY as string,
+  livery: null as string | null,
   /** Нижняя панель: открыта ли и какая вкладка — группа рычагов или «Об агрегате». */
   drawerOpen: false,
   drawerTab: "" as string,
@@ -571,12 +572,15 @@ function paintPart(part: Part): void {
   const { ev } = result;
   const mat = materialFor(part.family, !!part.ghost, tint.get(part.id));
   const toned = new Map<string, THREE.MeshStandardMaterial>();
+  let nacelleBandMaterial: THREE.MeshStandardMaterial | undefined;
   part.group.traverse((o) => {
     if (!(o instanceof THREE.Mesh)) return;
     const tone = o.userData.tone as string | null;
     // Детали двигателя красятся по валам: НД, ВД, камера сгорания; кожух — цветом группы.
     if (o.geometry.userData.bellyPaint) {
       o.material = mat.clone();
+    } else if (!tone && part.id === "nacelles" && o.geometry.hasAttribute("uv1")) {
+      o.material = (nacelleBandMaterial ??= mat.clone());
     } else if (tone === "casing") {
       if (!toned.has(tone)) {
         const m = mat.clone();
@@ -617,7 +621,8 @@ function paintPart(part: Part): void {
           m.roughness = .92;
           m.metalness = .02;
         }
-        if (tone === "detailSeatFabric" || tone === "detailSeatAccent") {
+        if (tone === "detailSeatFabric" || tone === "detailSeatAccent" || tone === "cockpitSeatGrey" ||
+          tone === "cockpitClassicSeat" || tone === "cockpit757Seat" || tone === "cockpitTuSeat") {
           m.roughness = .94;
           m.metalness = 0;
         }
@@ -648,7 +653,7 @@ function paintPart(part: Part): void {
   });
   // Детали из чертежей AC — текстурами поверх формы.
   const detail: Record<string, () => THREE.Texture> = {
-    fuselage: () => cachedTexture(`fus|${ev.definition.id}|${ev.definition.fuselage.lengthM}|${ev.definition.fuselage.heightM}|${ev.definition.cabinLayout?.id ?? ""}|none`, () => fuselageTexture(ev.definition)),
+    fuselage: () => cachedTexture(fuselagePaintKey(ev.definition, NO_LIVERY), () => fuselageTexture(ev.definition)),
     "wing.box": () => cachedTexture(`wing|${ev.definition.shapeSet ?? "a320"}`, wingTexture),
     "wing.highLift": () => cachedTexture(`wing|${ev.definition.shapeSet ?? "a320"}`, wingTexture),
     htail: () => cachedTexture(`htail|${ev.definition.shapeSet ?? "a320"}`, htailTexture),
@@ -901,6 +906,12 @@ function pose(phase: { gear: number; flaps: number } = env.current, groundDrop =
 const NATURAL_WHEN_ASSEMBLED = ["antiIce", "flightControls"];
 // ——— Окраска ———
 const textureCache = new Map<string, THREE.Texture>();
+
+function fuselagePaintKey(def: AircraftDefinition, paint: string): string {
+  const { lengthM, widthM, heightM, shapeStretch } = def.fuselage;
+  return `fus|${def.id}|${lengthM}|${widthM}|${heightM}|${shapeStretch?.referenceLengthM}|${shapeStretch?.forwardM}|${def.cabinLayout?.id}|${def.shortName}|${paint}`;
+}
+
 function cachedTexture(key: string, make: () => THREE.Texture): THREE.Texture {
   let t = textureCache.get(key);
   if (!t) {
@@ -923,10 +934,10 @@ function cachedTexture(key: string, make: () => THREE.Texture): THREE.Texture {
  */
 function applyLivery(natural: boolean): void {
   if (!model || !result) return;
-  const l = natural ? liveryById(state.livery) : null;
   const def = result.ev.definition;
-  const L = def.fuselage.lengthM;
-  const paint = (id: string, color: string | null, map?: THREE.Texture) => {
+  const { aircraftId } = accepted;
+  const l = natural ? liveryById(paintId(aircraftId), aircraftId) : null;
+  const paint = (id: string, color: string | null, map?: THREE.Texture | null) => {
     const p = model!.parts.get(id);
     if (!p) return;
     p.group.traverse((o) => {
@@ -937,25 +948,30 @@ function applyLivery(natural: boolean): void {
         m.color.set(l?.belly ?? css(`--${p.family}`));
         return;
       }
-      m.color.set(color ?? css(`--${p.family}`));
+      const nacelleMap = id === "nacelles" && o.geometry.hasAttribute("uv1");
+      m.color.set(nacelleMap && map && o.userData.tone !== "casing" ? "#ffffff" : color ?? css(`--${p.family}`));
       if (o.userData.tone === "casing") return;
-      if (map !== undefined && m.map !== map) {
+      if (map !== undefined && (id !== "nacelles" || nacelleMap) && m.map !== map) {
         m.map = map;
         m.needsUpdate = true;
       }
     });
   };
   if (l) {
-    paint("fuselage", "#ffffff", cachedTexture(`fus|${def.id}|${L}|${def.fuselage.heightM}|${def.cabinLayout?.id ?? ""}|${l.id}|${def.shortName}`, () => fuselageTexture(def, l)));
+    paint("fuselage", "#ffffff", cachedTexture(fuselagePaintKey(def, l.id), () => fuselageTexture(def, l)));
     const fin = model.finXY;
     paint("vtail", "#ffffff", cachedTexture(`fin|${def.shapeSet ?? "a320"}|${def.vtail.areaM2}|${def.vtail.spanM}|${l.id}`, () => finLiveryTexture(l, fin)));
-    paint("nacelles", l.nacelle);
-    paint("wingtips", l.fin[1]);
+    const artwork = l.artwork;
+    const nacelleMap = artwork?.nacelleBands
+      ? cachedTexture(`nacelle|${l.id}`, () => nacelleBandTexture(artwork)) : null;
+    paint("nacelles", l.nacelle, nacelleMap);
+    paint("wingtips", l.wingtip ?? l.fin[1]);
     for (const id of ["wing.box", "wing.highLift", "htail"]) paint(id, l.wing);
   } else {
-    paint("fuselage", null, cachedTexture(`fus|${def.id}|${L}|${def.fuselage.heightM}|${def.cabinLayout?.id ?? ""}|none`, () => fuselageTexture(def)));
+    paint("fuselage", null, cachedTexture(fuselagePaintKey(def, NO_LIVERY), () => fuselageTexture(def)));
     paint("vtail", null, cachedTexture(`fin|${def.shapeSet ?? "a320"}|${def.vtail.areaM2}|${def.vtail.spanM}|plain`, () => finLiveryTexture(PLAIN_FIN, model!.finXY)));
-    for (const id of ["nacelles", "wingtips", "wing.box", "wing.highLift", "htail"]) paint(id, null);
+    paint("nacelles", null, null);
+    for (const id of ["wingtips", "wing.box", "wing.highLift", "htail"]) paint(id, null);
   }
 }
 
@@ -1061,7 +1077,7 @@ function applySelection(): void {
   const focus = state.focus;
   const inspectingBay = inspectingGearBay();
   const cockpit = reviewingCockpit();
-  const cockpitCutaway = cockpit && !!model.captainEye;
+  const cockpitCutaway = cockpit && !!model.captainView;
   const closeDetail = closeDetailView();
   cockpitFill.visible = cockpitCutaway;
   env.group.visible = !cardPreview && !inspectingCabin()
@@ -1155,7 +1171,7 @@ function aimInside() {
   const service = selectedCabinService();
   const side = service || state.selected === "operatorItems" ? cabinZoneBounds()?.side : 0;
   const direction = state.selected === "apu" ? model.apu.direction
-    : reviewingCockpit() ? (model.captainEye ? new THREE.Vector3(1, .92, .48) : new THREE.Vector3(-1, .41, .40)).normalize()
+    : reviewingCockpit() ? (model.captainView ? new THREE.Vector3(1, .92, .48) : new THREE.Vector3(-1, .41, .40)).normalize()
     : reviewingSeats() ? new THREE.Vector3(-.84, .63, .85).normalize()
     : service && side ? new THREE.Vector3(-side * (service === "lavatory" ? .15 : .45), service === "lavatory" ? .89 : .62, -side).normalize()
     : side ? new THREE.Vector3(.65, .65, -side).normalize() : new THREE.Vector3(-.10, 1, .48).normalize();
@@ -1167,19 +1183,19 @@ function aimInside() {
 
 const interiorViewButtons = Array.from($("interior-views").querySelectorAll<HTMLButtonElement>("[data-interior-view]"));
 const exteriorDirection = camera.position.clone().sub(controls.target).normalize();
-const hasPilotView = () => state.aircraftId === "a320ceo" && !!model?.captainEye;
+const availableCaptainView = () => accepted?.aircraftId === state.aircraftId ? model?.captainView : undefined;
 let exteriorFogColor: THREE.Color | undefined;
 
 function syncInteriorButtons(): void {
   for (const button of interiorViewButtons) {
     const view = interiorViewFor(button.dataset.interiorView);
     button.setAttribute("aria-pressed", String(view === state.interiorView));
-    if (view === "pilot") button.hidden = !hasPilotView();
+    if (view === "pilot") button.hidden = !availableCaptainView();
   }
 }
 
-function setPilotCamera(eye?: THREE.Vector3): void {
-  const inside = !!eye;
+function setPilotCamera(view?: CaptainView): void {
+  const inside = !!view;
   const overlay = $<HTMLDetailsElement>("cockpit-view-controls");
   (inside ? overlay : $("interior-views-home")).append($("interior-views"));
   overlay.hidden = !inside;
@@ -1188,12 +1204,12 @@ function setPilotCamera(eye?: THREE.Vector3): void {
 
   const canvas = renderer.domElement;
   controls.enablePan = controls.enableZoom = !inside;
-  if (eye) {
+  if (view) {
     // The short, locked orbit keeps head turns inside the pilot's eye box.
     const radius = .018;
-    const forward = new THREE.Vector3(-1, -.44, -.18).normalize();
-    camera.position.copy(eye);
-    controls.target.copy(eye).addScaledVector(forward, radius);
+    const forward = view.direction.clone().normalize();
+    camera.position.copy(view.eye);
+    controls.target.copy(view.eye).addScaledVector(forward, radius);
     controls.minDistance = controls.maxDistance = radius;
     controls.minAzimuthAngle = .55;
     controls.maxAzimuthAngle = 2.45;
@@ -1207,7 +1223,7 @@ function setPilotCamera(eye?: THREE.Vector3): void {
       scene.fog.color.copy(sky);
     }
     canvas.tabIndex = 0;
-    canvas.setAttribute("aria-label", "Вид из кресла левого пилота A320ceo");
+    canvas.setAttribute("aria-label", `Вид из кресла левого пилота ${aircraftLabel(state.aircraftId)}`);
   } else {
     controls.minDistance = 0;
     controls.maxDistance = Infinity;
@@ -1229,7 +1245,7 @@ function setPilotCamera(eye?: THREE.Vector3): void {
 }
 
 function openInteriorView(view: InteriorView | null, zone: CabinZone = "front"): void {
-  if (view === "pilot" && !hasPilotView()) return;
+  if (view === "pilot" && !availableCaptainView()) return;
   select(view ? interiorParts[view] : null, 0, view ? { view, zone } : undefined);
   if (view === "pilot") $<HTMLDetailsElement>("cockpit-view-controls").open = false;
 }
@@ -1247,7 +1263,7 @@ function select(id: string | null, hitSide = 0, interior?: { view: InteriorView;
     aim = null;
     cameraFrameReady = false;
     if (view !== previousView && (view === "pilot" || previousView === "pilot")) {
-      setPilotCamera(view === "pilot" ? model?.captainEye : undefined);
+      setPilotCamera(view === "pilot" ? availableCaptainView() : undefined);
     }
   }
   const showingAll = mobileLayout.matches && (mobileAllLevers || !$("mobile-settings-panel").hidden);
@@ -1394,7 +1410,7 @@ function frameCamera(): void {
     inspectionTravel.gear = extension;
     pose();
   }
-  if (reviewingCockpit() && !model.captainEye) {
+  if (reviewingCockpit() && !model.captainView) {
     for (const mesh of model.parts.get("fuselage")?.group.children ?? []) {
       if (isCockpitGlazing(mesh.userData.tone)) points.push(...meshFramePoints(mesh));
     }
@@ -1574,6 +1590,7 @@ function syncAircraftTitle(): void {
 function syncHeader(): void {
   syncAircraftTitle();
   syncPickers();
+  renderLiveries();
   for (const o of document.querySelectorAll<HTMLButtonElement>("[data-mode]")) o.setAttribute("aria-checked", String(o.dataset.mode === state.mode));
   const select = $("cabin-layout") as HTMLSelectElement;
   const preset = presetFor(state.aircraftId);
@@ -2805,20 +2822,31 @@ renderPhases();
 state.spin = !reduceMotion;
 $("spin").addEventListener("change", (e) => (state.spin = (e.target as HTMLInputElement).checked));
 try {
-  state.livery = localStorage.getItem("oac-livery") ?? (document.documentElement.dataset.theme === "light" ? "blue" : "night");
+  state.livery = localStorage.getItem("oac-livery");
 } catch {
-  state.livery = "night";
+  /* без сохранения */
 }
 if (cardPreview) state.livery = "blue";
+
+function paintId(aircraftId: string): string {
+  return selectedLiveryId(aircraftId, state.livery, document.documentElement.dataset.theme === "light");
+}
+
 function renderLiveries(): void {
   const box = $<HTMLSelectElement>("livery");
-  const opts = [...LIVERIES.map((l) => [l.id, l.label]), [NO_LIVERY, "Без окраски"]];
-  box.innerHTML = opts.map(([id, label]) => `<option value="${id}" ${id === state.livery ? "selected" : ""}>${label}</option>`).join("");
+  const { aircraftId } = state;
+  const options = [...liveriesFor(aircraftId).map(livery => [livery.id, livery.label]), [NO_LIVERY, "Без окраски"]];
+  if (box.options.length !== options.length || options.some(([id], index) => box.options[index].value !== id)) {
+    box.replaceChildren(...options.map(([id, label]) => new Option(label, id)));
+  }
+  box.value = paintId(aircraftId);
 }
 $<HTMLSelectElement>("livery").addEventListener("change", (e) => {
-  state.livery = (e.target as HTMLSelectElement).value;
+  const id = (e.target as HTMLSelectElement).value;
+  state.livery = liveryById(id, state.aircraftId)?.artwork ? null : id;
   try {
-    localStorage.setItem("oac-livery", state.livery);
+    if (state.livery === null) localStorage.removeItem("oac-livery");
+    else localStorage.setItem("oac-livery", state.livery);
   } catch {
     /* без сохранения */
   }
@@ -2938,6 +2966,7 @@ themeBtn.addEventListener("click", () => {
 function applyTheme(): void {
   scene.background = new THREE.Color(css("--bg"));
   env.setTheme(document.documentElement.dataset.theme !== "light");
+  renderLiveries();
   if (result) buildScene(true);
 }
 
@@ -2982,7 +3011,7 @@ syncHeader();
 renderScenarios();
 run();
 route();
-const launchView = reviewView === "cockpit" && launchParams.get("camera") === "pilot" && hasPilotView()
+const launchView = reviewView === "cockpit" && launchParams.get("camera") === "pilot" && availableCaptainView()
   ? "pilot" : interiorViewFor(reviewView);
 const launchZone = launchParams.get("zone");
 const reviewZone = launchZone === "all" || launchZone === "front" || launchZone === "mid" || launchZone === "aft" ? launchZone : undefined;

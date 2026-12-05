@@ -2,30 +2,37 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { A320CEO } from "../src/aircraft/a320.ts";
 import { A319CEO, A321CEO, A321NEO } from "../src/aircraft/a320family.ts";
+import { B737_300 } from "../src/aircraft/b737.ts";
+import { B737_8 } from "../src/aircraft/b737max.ts";
+import { B737_800 } from "../src/aircraft/b737ng.ts";
+import { TU214_PS90A } from "../src/aircraft/tu214.ts";
 import { useShapes } from "../web/scene/shapeSet.ts";
 import { acX, modelX, fuselagePlugs } from "../web/scene/shapes.ts";
 import { cabinOpenings, cabinWindows, cargoOpenings } from "../web/scene/features.ts";
 import { B757_RB211, B757_PW2037 } from "../src/aircraft/b757.ts";
 import { aircraftGeometryKey, buildAircraft } from "../web/scene/aircraft.ts";
 import { a320FlightDeck } from "../web/scene/a320FlightDeck.ts";
+import { b737FlightDeck } from "../web/scene/b737FlightDeck.ts";
+import { b737MaxFlightDisplays } from "../web/scene/b737MaxFlightDisplays.ts";
+import { b757FlightDeck } from "../web/scene/b757FlightDeck.ts";
+import { b757FlightInstruments } from "../web/scene/b757FlightInstruments.ts";
+import { tu214FlightDeck } from "../web/scene/tu214FlightDeck.ts";
+import { tu214FlightInstruments } from "../web/scene/tu214FlightInstruments.ts";
+import { AIRCRAFT } from "../web/aircraftCatalog.ts";
+import { LIVERIES, NO_LIVERY, liveriesFor, liveryById, selectedLiveryId } from "../web/scene/livery.ts";
+import type { FlightDeck } from "../web/scene/flightDeckMesh.ts";
 import * as THREE from "three";
 
 const near = (a: number, b: number, tolerance = 1e-8) => assert.ok(Math.abs(a - b) < tolerance, `${a} ≠ ${b}`);
 
-test("A320ceo: левый пилот видит остекление, дисплей, сайдстик и рычаги тяги", () => {
-  useShapes(A320CEO);
-  const { captainEye, geometry } = a320FlightDeck(A320CEO.fuselage);
+function checkPilotSightLines({ captainView: { eye: captainEye }, geometry }: FlightDeck,
+  subjects: { target: number[]; role: string; tone: string }[]) {
   assert.ok(captainEye.z > 0);
   const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
   const meshes = geometry.map(part => new THREE.Mesh(part, material));
-  const subjects = [
-    { target: [0, captainEye.y, captainEye.z], role: "liner", tone: "cockpitGlass" },
-    { target: [2.24, .077, .934], role: "panel", tone: "cockpitDisplay" },
-    { target: [2.70, .20, 1.19], role: "sidesticks", tone: "cockpitRed" },
-    { target: [2.83, .093, .058], role: "pedestal", tone: "cockpitGrip" },
-  ];
+  const windshield = { target: [0, captainEye.y, captainEye.z], role: "liner", tone: "cockpitGlass" };
   try {
-    for (const { target, role, tone } of subjects) {
+    for (const { target, role, tone } of [windshield, ...subjects]) {
       const direction = new THREE.Vector3().fromArray(target).sub(captainEye).normalize();
       const hit = new THREE.Raycaster(captainEye, direction).intersectObjects(meshes)[0]?.object;
       assert.ok(hit instanceof THREE.Mesh, `Ожидался ${role}`);
@@ -36,6 +43,143 @@ test("A320ceo: левый пилот видит остекление, диспл
     for (const part of geometry) part.dispose();
     material.dispose();
   }
+}
+
+test("A320ceo: левый пилот видит остекление, дисплей, сайдстик и рычаги тяги", () => {
+  useShapes(A320CEO);
+  checkPilotSightLines(a320FlightDeck(A320CEO.fuselage), [
+    { target: [2.24, .077, .934], role: "panel", tone: "cockpitDisplay" },
+    { target: [2.70, .20, 1.19], role: "sidesticks", tone: "cockpitRed" },
+    { target: [2.83, .093, .058], role: "pedestal", tone: "cockpitGrip" },
+  ]);
+});
+
+test("Boeing 737-300: из кресла видны круглые приборы, штурвал и рычаги тяги", () => {
+  useShapes(B737_300);
+  const deck = b737FlightDeck(B737_300.fuselage, "classic");
+  assert.ok(deck.geometry.some(part =>
+    part.userData.cockpitRole === "panel" && part.userData.tone === "cockpitDialFace"));
+  checkPilotSightLines(deck, [
+    { target: [2.11757, .115, .757], role: "panel", tone: "cockpitDisplay" },
+    { target: [2.08531, .115, .614], role: "panel", tone: "cockpitDisplay" },
+    { target: [2.11280, -.021, .614], role: "panel", tone: "cockpitDisplay" },
+    { target: [2.06921, .125, .130], role: "panel", tone: "cockpitDisplay" },
+    { target: [2.07967, .115, -.590], role: "panel", tone: "cockpitDisplay" },
+    { target: [2.455, .08, .60], role: "yokes", tone: "cockpitMark" },
+    { target: [2.60, .092, .052], role: "pedestal", tone: "cockpitMark" },
+  ]);
+});
+
+test("Boeing 737-800: с места левого пилота видны дисплеи, штурвал и рычаги тяги", () => {
+  useShapes(B737_800);
+  checkPilotSightLines(b737FlightDeck(B737_800.fuselage), [
+    { target: [2.08, .085, .718], role: "panel", tone: "cockpitDisplay" },
+    { target: [2.151, .089, .820], role: "panel", tone: "cockpitDisplay" },
+    { target: [2.151, .089, -.820], role: "panel", tone: "cockpitDisplay" },
+    { target: [2.08, .085, .441], role: "panel", tone: "cockpitDisplay" },
+    { target: [2.455, .08, .60], role: "yokes", tone: "cockpitMark" },
+    { target: [2.60, .092, .052], role: "pedestal", tone: "cockpitMark" },
+    { target: [2.48, 1.00, 0], role: "liner", tone: "cockpitGrey" },
+  ]);
+});
+
+test("Boeing 737 MAX 8: четыре широких дисплея в одном ряду видны из кресла", () => {
+  useShapes(B737_8);
+  const faces = b737MaxFlightDisplays();
+  const screens = faces.filter(part => part.userData.cockpitDisplay);
+  assert.equal(screens.length, 4);
+  const targets = screens.map(part => {
+    const position = part.getAttribute("position");
+    // The four corners of the active display area precede the drawn symbols.
+    const lower = new THREE.Vector3().fromBufferAttribute(position, 0);
+    const upper = new THREE.Vector3().fromBufferAttribute(position, 2);
+    assert.ok(lower.z - upper.z > 1.3 * (upper.y - lower.y));
+    const center = lower.clone().lerp(upper, .5);
+    near(center.y, .095, .002);
+    return { target: center.toArray(), role: "panel", tone: "cockpitDisplay" };
+  });
+  for (const part of faces) part.dispose();
+  checkPilotSightLines(b737FlightDeck(B737_8.fuselage, "max"), [
+    ...targets,
+    { target: [2.455, .08, .60], role: "yokes", tone: "cockpitMark" },
+    { target: [2.60, .092, .052], role: "pedestal", tone: "cockpitMark" },
+  ]);
+});
+
+test("Boeing 757-200: из кресла видны три пары экранов, стрелочные приборы и штурвал", () => {
+  const panel = b757FlightInstruments();
+  const screens = panel.filter(piece => piece.userData.cockpitDisplay);
+  assert.equal(screens.length, 6);
+  const targets = screens.map(piece => {
+    piece.computeBoundingBox();
+    return { target: piece.boundingBox!.getCenter(new THREE.Vector3()).toArray(), role: "panel", tone: "cockpitDisplay" };
+  });
+  for (const piece of panel) piece.dispose();
+  for (const def of [B757_RB211, B757_PW2037]) {
+    useShapes(def);
+    const deck = b757FlightDeck(def.fuselage);
+    assert.ok(deck.geometry.some(part =>
+      part.userData.cockpitRole === "panel" && part.userData.tone === "cockpitDialFace"));
+    checkPilotSightLines(deck, [
+      ...targets,
+      { target: [2.35013, -.208, .908], role: "panel", tone: "cockpitDisplay" },
+      { target: [2.83, -.156, .665], role: "yokes", tone: "cockpitMark" },
+      { target: [2.639, -.262, .043], role: "pedestal", tone: "cockpit757Beige" },
+    ]);
+  }
+});
+
+test("Ту-214: шесть основных экранов и отдельное рабочее место бортинженера", () => {
+  useShapes(TU214_PS90A);
+  const deck = tu214FlightDeck(TU214_PS90A.fuselage);
+  const panel = tu214FlightInstruments();
+  const screens = panel.filter(piece => piece.userData.cockpitDisplay);
+  assert.equal(screens.length, 6);
+  const targets = screens.map(piece => {
+    piece.computeBoundingBox();
+    return { target: piece.boundingBox!.getCenter(new THREE.Vector3()).toArray(), role: "panel", tone: "cockpitDisplay" };
+  });
+  for (const piece of panel) piece.dispose();
+  assert.ok(deck.geometry.some(part => part.userData.cockpitRole === "engineerSeat"));
+  const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+  try {
+    const view = new THREE.Vector3(4.29, .87, .82);
+    const direction = new THREE.Vector3(4.248, .475, -1.33).sub(view).normalize();
+    const meshes = deck.geometry.map(part => new THREE.Mesh(part, material));
+    const monitor = new THREE.Raycaster(view, direction).intersectObjects(meshes)[0]?.object;
+    assert.ok(monitor instanceof THREE.Mesh);
+    assert.equal(monitor.geometry.userData.cockpitRole, "engineer");
+    assert.equal(monitor.geometry.userData.tone, "cockpitDisplay");
+  } finally {
+    material.dispose();
+  }
+  checkPilotSightLines(deck, [
+    ...targets,
+    { target: [2.974, .169, .931], role: "yokes", tone: "cockpitTuGrip" },
+    { target: [2.938, -.114, .042], role: "pedestal", tone: "cockpitTuGrip" },
+  ]);
+});
+
+test("Каждая модификация имеет заводскую окраску с фото и сохраняет ручные варианты", () => {
+  const registrationsByPaintId = new Map<string, string>();
+  for (const id of Object.keys(AIRCRAFT)) {
+    const [factory, ...manual] = liveriesFor(id);
+    assert.ok(factory.artwork, id);
+    assert.ok(factory.artwork.photos.every(photo => new URL(photo).protocol === "https:"), id);
+    assert.ok(factory.artwork.registration, id);
+    assert.equal(registrationsByPaintId.get(factory.id) ?? factory.artwork.registration, factory.artwork.registration);
+    registrationsByPaintId.set(factory.id, factory.artwork.registration);
+    assert.deepEqual(manual, LIVERIES);
+    for (const light of [false, true]) {
+      assert.equal(selectedLiveryId(id, null, light), factory.id, id);
+      for (const choice of [...manual.map(livery => livery.id), NO_LIVERY]) {
+        assert.equal(selectedLiveryId(id, choice, light), choice, id);
+      }
+    }
+  }
+  assert.equal(selectedLiveryId("tu214-ps90a", null, false), "tu214-uac");
+  assert.equal(liveryById("tu214-uac", "b757-200-rb"), null);
+  assert.equal(selectedLiveryId("b757-200-rb", "tu214-uac", false), liveriesFor("b757-200-rb")[0].id);
 });
 
 test("Переиспользование салона и жгутов при изменении проекта сохраняет геометрию", () => {
