@@ -1,9 +1,11 @@
-// Окраска в стиле FlightCost (собственный бренд проекта): фюзеляж с полосой, киль с логотипом —
-// траектория от точки по дуге внутри пунктирной окружности — и надписью вдоль руля направления.
-// Логотип рисуется в метрах вида сбоку, поэтому ложится на киль любой формы через его развёртку.
+// Окраски рисуются в метрах вида сбоку и переносятся на развёртки фюзеляжа и киля.
 
 import * as THREE from "three";
 import { S } from "./shapeSet.ts";
+import { AIRBUS_DEMONSTRATOR_LIVERIES } from "./airbusDemonstratorLiveries.ts";
+import { BOEING_DEMONSTRATOR_LIVERIES } from "./boeingDemonstratorLiveries.ts";
+import { TU214_DEMONSTRATOR_LIVERY } from "./tu214DemonstratorLivery.ts";
+import { canvasLettering, type DemonstratorLivery, type PaintPoint } from "./liveryArtwork.ts";
 
 export interface Livery {
   id: string;
@@ -24,10 +26,12 @@ export interface Livery {
   hinge: string;
   nacelle: string;
   wing: string;
+  wingtip?: string;
   seam: string;
   panel: string;
   /** false — только линии рулей (для режима без окраски). */
   logo?: boolean;
+  artwork?: DemonstratorLivery;
 }
 
 export const LIVERIES: Livery[] = [
@@ -119,6 +123,34 @@ export const LIVERIES: Livery[] = [
 
 export const NO_LIVERY = "none";
 
+const demonstrators: Record<string, DemonstratorLivery> = {
+  ...AIRBUS_DEMONSTRATOR_LIVERIES,
+  ...BOEING_DEMONSTRATOR_LIVERIES,
+  "tu214-ps90a": TU214_DEMONSTRATOR_LIVERY,
+  "tu214-ps90a-factory": TU214_DEMONSTRATOR_LIVERY,
+  "tu214-ps90a-published-limit": TU214_DEMONSTRATOR_LIVERY,
+};
+
+function demonstratorPaint(artwork: DemonstratorLivery): Livery {
+  return {
+    ...LIVERIES[2],
+    id: artwork.id,
+    label: artwork.label,
+    artwork,
+    fuselage: artwork.fuselage,
+    belly: artwork.belly ?? artwork.fuselage,
+    fin: [...artwork.fin],
+    nacelle: artwork.nacelle,
+    wing: artwork.wing,
+    wingtip: artwork.wingtip,
+    hinge: artwork.hinge ?? "rgba(42,56,71,.34)",
+    logo: false,
+  };
+}
+
+const factoryOptions = new Map(Object.entries(demonstrators).map(([id, artwork]) =>
+  [id, [demonstratorPaint(artwork), ...LIVERIES]] as const));
+
 /** Киль без окраски: белая подложка (цвет даёт материал) и линии рулей. */
 export const PLAIN_FIN: Livery = {
   ...LIVERIES[2],
@@ -128,8 +160,17 @@ export const PLAIN_FIN: Livery = {
   logo: false,
 };
 
-export function liveryById(id: string): Livery | null {
-  return LIVERIES.find((l) => l.id === id) ?? null;
+export function liveriesFor(aircraftId?: string): readonly Livery[] {
+  return (aircraftId ? factoryOptions.get(aircraftId) : undefined) ?? LIVERIES;
+}
+
+export function liveryById(id: string, aircraftId?: string): Livery | null {
+  return liveriesFor(aircraftId).find(livery => livery.id === id) ?? null;
+}
+
+export function selectedLiveryId(aircraftId: string | undefined, preference: string | null, light: boolean): string {
+  if (preference === NO_LIVERY || (preference && liveryById(preference, aircraftId))) return preference;
+  return (aircraftId ? factoryOptions.get(aircraftId)?.[0].id : undefined) ?? (light ? "blue" : "night");
 }
 
 /** Высота полосы на борту: прямая в цилиндре, к хвосту плавно поднимается к оси хвостового конуса. */
@@ -157,7 +198,27 @@ function finArtwork(l: Livery, mirrorText: boolean): HTMLCanvasElement {
   grad.addColorStop(1, l.fin[1]);
   g.fillStyle = grad;
   g.fillRect(FIN_BOX.x0, FIN_BOX.y0, FIN_BOX.x1 - FIN_BOX.x0, FIN_BOX.y1 - FIN_BOX.y0);
-  if (l.logo !== false) drawLogo(g, l, mirrorText);
+  if (l.artwork) {
+    const { le, te, tipY } = S().vtail;
+    l.artwork.tail({
+      context: g,
+      mirrorText,
+      point(chord: number, height: number): PaintPoint {
+        const y = FIN_BOX.y0 + (tipY - FIN_BOX.y0) * height;
+        const leading = le.slope * y + le.x0;
+        return [leading + (te.slope * y + te.x0 - leading) * chord, y];
+      },
+      label(text, center, width, height, color, font, angle = 0) {
+        const mark = canvasLettering(text, color, font);
+        g.save();
+        g.translate(...center);
+        g.rotate(angle);
+        g.scale(mirrorText ? -1 : 1, -1);
+        g.drawImage(mark, -width / 2, -height / 2, width, height);
+        g.restore();
+      },
+    });
+  } else if (l.logo !== false) drawLogo(g, l, mirrorText);
   drawHinges(g, l);
   return cv;
 }

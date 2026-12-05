@@ -6,6 +6,7 @@
 import * as THREE from "three";
 import { type AircraftDefinition } from "../../src/definition.ts";
 import { type Livery, stripeY } from "./livery.ts";
+import { canvasLettering, type DemonstratorLivery, type PaintPoint, type PaintSide } from "./liveryArtwork.ts";
 import { S } from "./shapeSet.ts";
 import { type FuselageShape, modelX, sectionV } from "./shapes.ts";
 import { cabinOpenings, cabinWindows, cargoOpenings } from "./features.ts";
@@ -38,17 +39,18 @@ export function fuselageTexture(def: AircraftDefinition, livery: Livery | null =
   const px = (x: number) => (x / L) * W;
   const SEAM = livery?.seam ?? SEAM_DEFAULT;
   const PANEL_LINE = livery?.panel ?? "rgba(20,30,40,0.16)";
-  // Высота y → доля оборота v на правом (side = 1) или левом борту; правый борт держим непрерывным через шов.
-  const vOf = (y: number, side: 1 | -1) => {
-    const v = sectionV(f, y, side);
+  // Левый борт (+Z) проходит через шов развёртки при v = 0.
+  const vOf = (y: number, side: PaintSide, x?: number) => {
+    const v = sectionV(f, y, side, x);
     return side === 1 && v > 0.5 ? v - 1 : v;
   };
-  const shape = (pts: [number, number][], side: 1 | -1, fill: string | null, stroke: string | null, close = true) => {
+  const shape = (pts: readonly PaintPoint[], side: PaintSide, fill: string | null, stroke: string | null,
+    close = true, followProfile = false) => {
     for (const shift of [0, 1]) {
       g.beginPath();
       pts.forEach(([x, y], i) => {
         const X = px(x);
-        const Y = (vOf(y, side) + shift) * H;
+        const Y = (vOf(y, side, followProfile ? x : undefined) + shift) * H;
         if (i === 0) g.moveTo(X, Y);
         else g.lineTo(X, Y);
       });
@@ -81,10 +83,60 @@ export function fuselageTexture(def: AircraftDefinition, livery: Livery | null =
     shape(pts, side, fill, stroke);
   };
 
-  // Панели обшивки: кольцевые стыки (каждые ~2,1 м, как стыки секций и обшивочных листов) и продольные
-  // нахлёсты на четырёх уровнях — тонкие, едва заметные линии.
-  // Окраска: низ фюзеляжа чуть темнее, полоса вдоль борта поднимается к хвосту.
-  if (livery) {
+  const sides = (side?: PaintSide): readonly PaintSide[] => side === undefined ? [1, -1] : [side];
+  const paintLettering = (canvas: HTMLCanvasElement, x0: number, x1: number, yTop: number, yBottom: number,
+    sideOnly?: PaintSide, followProfile = false) => {
+    for (const side of sides(sideOnly)) {
+      const mirror = side === -1;
+      for (const shift of [0, 1]) {
+        const X0 = px(x0), X1 = px(x1);
+        g.save();
+        const xScale = ((X1 - X0) / canvas.width) * (mirror ? -1 : 1);
+        // Per-station strips keep the visible top and bottom of the mark in place on the tapered skin.
+        const steps = followProfile ? Math.min(canvas.width, Math.ceil((x1 - x0) / .16)) : 1;
+        for (let i = 0; i < steps; i++) {
+          const x = THREE.MathUtils.lerp(x0, x1, (mirror ? steps - i - .5 : i + .5) / steps);
+          const Y0 = (vOf(yTop, side, followProfile ? x : undefined) + shift) * H;
+          const Y1 = (vOf(yBottom, side, followProfile ? x : undefined) + shift) * H;
+          const offset = Math.round(i / steps * canvas.width);
+          const width = Math.round((i + 1) / steps * canvas.width) - offset;
+          if (Y1 === Y0) continue;
+          g.setTransform(xScale, 0, 0, (Y1 - Y0) / canvas.height, mirror ? X1 : X0, Y0);
+          g.drawImage(canvas, offset, 0, width, canvas.height, offset, 0, width, canvas.height);
+        }
+        g.restore();
+      }
+    }
+  };
+
+  if (livery?.artwork) {
+    livery.artwork.body({
+      polygon(points, color, sideOnly) {
+        const outline: PaintPoint[] = [];
+        for (const [i, [x, y]] of points.entries()) {
+          const [nextX, nextY] = points[(i + 1) % points.length];
+          const steps = Math.max(1, Math.ceil(Math.abs(nextX - x) * L / .2));
+          for (let j = 0; j < steps; j++) {
+            outline.push([L * THREE.MathUtils.lerp(x, nextX, j / steps), THREE.MathUtils.lerp(y, nextY, j / steps)]);
+          }
+        }
+        for (const side of sides(sideOnly)) shape(outline, side, color, null, true, true);
+      },
+      decal([from, to, top, bottom], draw, side) {
+        const decal = document.createElement("canvas");
+        decal.width = Math.max(240, Math.min(1536, Math.ceil((to - from) * W * 1.4)));
+        decal.height = 320;
+        const context = decal.getContext("2d")!;
+        context.setTransform(decal.width, 0, 0, decal.height, 0, 0);
+        draw(context);
+        paintLettering(decal, from * L, to * L, top, bottom, side, true);
+      },
+      label(text, [from, to, top, bottom], color, font, side) {
+        paintLettering(canvasLettering(text, color, font), from * L, to * L, top, bottom, side, true);
+      },
+    });
+  } else if (livery) {
+    // FlightCost colours use the existing belly band and title placement.
     for (const side of [1, -1] as const) {
       const belly: [number, number][] = [];
       for (let x = 0.3; x <= L; x += 0.25) belly.push([x, -1.35]);
@@ -99,46 +151,18 @@ export function fuselageTexture(def: AircraftDefinition, livery: Livery | null =
       band(-0.09, 0.09, livery.stripe, 3.2);
       band(-0.3, -0.25, livery.stripeThin, 5.0);
     }
-    // Название типа крупно на борту — между первой дверью и аварийными выходами над крылом, поверх линии окон
-    // (окна рисуются позже и остаются видны сквозь буквы). На левом борту нос справа — строку зеркалим по длине,
-    // чтобы надпись читалась слева направо с обоих бортов.
     const name = def.shortName ?? "";
     if (name) {
-      const tc = document.createElement("canvas");
-      const tg = tc.getContext("2d")!;
-      const fontPx = 220;
-      const font = `700 ${fontPx}px 'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif`;
-      tg.font = font;
-      const tw = Math.ceil(tg.measureText(name).width);
-      tc.width = tw + 20;
-      tc.height = Math.round(fontPx * 1.0);
-      tg.font = font;
-      tg.fillStyle = livery.title;
-      tg.textBaseline = "middle";
-      tg.fillText(name, 10, tc.height / 2 + fontPx * 0.04);
-      const hM = 1.45; // высота строки, м
-      const xA = modelX(L, S().titleX[0]);
-      const xB = modelX(L, S().titleX[1]);
-      const wM = Math.min(xB - xA, (hM * tc.width) / tc.height);
-      const xc = (xA + xB) / 2;
-      const yTop = 1.28;
-      const yBot = yTop - hM;
-      for (const side of [1, -1] as const) {
-        const mirror = side === -1;
-        for (const shift of [0, 1]) {
-          const X0 = px(xc - wM / 2);
-          const X1 = px(xc + wM / 2);
-          const Y0 = (vOf(yTop, side) + shift) * H;
-          const Y1 = (vOf(yBot, side) + shift) * H;
-          g.save();
-          g.translate(mirror ? X1 : X0, Y0);
-          g.scale(((X1 - X0) / tc.width) * (mirror ? -1 : 1), (Y1 - Y0) / tc.height);
-          g.drawImage(tc, 0, 0);
-          g.restore();
-        }
-      }
+      const title = canvasLettering(name, livery.title);
+      const height = 1.45;
+      const xA = modelX(L, S().titleX[0]), xB = modelX(L, S().titleX[1]);
+      const width = Math.min(xB - xA, height * title.width / title.height);
+      const center = (xA + xB) / 2;
+      paintLettering(title, center - width / 2, center + width / 2, 1.28, 1.28 - height);
     }
   }
+
+  // Кольцевые стыки и продольные нахлёсты обшивки.
   g.strokeStyle = PANEL_LINE;
   g.lineWidth = 2;
   for (let x = 2.1; x < L - 2; x += 2.1) {
@@ -184,6 +208,22 @@ export function fuselageTexture(def: AircraftDefinition, livery: Livery | null =
     // Остекление кабины — отдельная геометрия (cockpit.ts), на текстуре его нет.
   }
   return canvasTexture(cv);
+}
+
+export function nacelleBandTexture(artwork: DemonstratorLivery): THREE.CanvasTexture {
+  const cv = document.createElement("canvas");
+  cv.width = 2;
+  cv.height = 256;
+  const g = cv.getContext("2d")!;
+  g.fillStyle = artwork.nacelle;
+  g.fillRect(0, 0, cv.width, cv.height);
+  for (const { top, bottom, color } of artwork.nacelleBands ?? []) {
+    g.fillStyle = color;
+    g.fillRect(0, (1 - top) * cv.height / 2, cv.width, (top - bottom) * cv.height / 2);
+  }
+  const texture = canvasTexture(cv, 1);
+  texture.channel = 1;
+  return texture;
 }
 
 /** Детали несущей поверхности: u — доля размаха (по ширине холста), v — доля хорды (по высоте). */
