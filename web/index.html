@@ -106,6 +106,9 @@
     </aside>
 
     <main id="viewport" aria-label="3D-модель самолёта">
+      <details id="cockpit-view-controls" hidden>
+        <summary>Виды самолёта</summary>
+      </details>
       <section id="metrics" class="kpi" aria-live="polite"></section>
       <div class="mobile-actions" aria-label="Управление моделью">
         <button type="button" id="mobile-levers" aria-expanded="false" aria-controls="drawer">Рычаги</button>
@@ -212,6 +215,16 @@
       <section class="view-tools" aria-label="Вид самолёта">
         <h2>Вид самолёта</h2>
         <div class="segmented phase-options" role="radiogroup" aria-label="Фаза полёта" id="phases"></div>
+        <div id="interior-views-home">
+          <div class="segmented interior-views" id="interior-views" role="group" aria-label="Виды самолёта">
+            <button type="button" data-interior-view="aircraft" aria-pressed="true">Самолёт</button>
+            <button type="button" data-interior-view="seats" aria-pressed="false">Салон</button>
+            <button type="button" data-interior-view="lavatory" aria-pressed="false">Туалет</button>
+            <button type="button" data-interior-view="galley" aria-pressed="false">Кухня</button>
+            <button type="button" data-interior-view="cockpit" aria-pressed="false">Кабина пилотов</button>
+            <button type="button" data-interior-view="pilot" aria-pressed="false">Из кресла пилота</button>
+          </div>
+        </div>
         <label class="tool-label" for="explode">Разбор всего самолёта</label>
         <input id="explode" type="range" min="0" max="1" step="0.001" value="0" />
         <div class="view-options">

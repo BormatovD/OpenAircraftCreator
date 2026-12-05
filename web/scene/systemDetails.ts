@@ -11,7 +11,8 @@ import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeom
 import type { SurfaceShape } from "./shapes.ts";
 import { surfacePoint } from "./shapes.ts";
 
-export type DetailTone = "detailSteel" | "detailDark" | "detailPanel" | "detailHydraulic" | "detailFuel" | "detailElectrical" | "detailAir";
+export type DetailTone = "detailSteel" | "detailDark" | "detailPanel" | "detailHydraulic" | "detailFuel" | "detailElectrical" | "detailAir"
+  | "detailSeatFabric" | "detailSeatAccent";
 export type Piece = THREE.BufferGeometry;
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x,y,z);
 const tagged = <T extends Piece>(g: T, tone: DetailTone, side: -1 | 0 | 1 = 0): T => {
@@ -65,7 +66,7 @@ const ringX = (x:number,y:number,z:number,r:number,thick:number,tone:DetailTone,
 };
 
 /** Свести сотни мелких корпусов/винтов к небольшому числу DrawCalls. */
-export function compactDetails(geoms: Piece[]): Piece[] {
+export function compactDetails(geoms: Piece[], keepIndices = false): Piece[] {
   const groups = new Map<string, Piece[]>();
   for (const g of geoms) {
     const key = `${g.userData.tone || "detailSteel"}:${g.userData.side || 0}`;
@@ -75,11 +76,14 @@ export function compactDetails(geoms: Piece[]): Piece[] {
   const out: Piece[] = [];
   for (const group of groups.values()) {
     if (group.length === 1) { out.push(group[0]); continue; }
-    // BufferGeometryUtils requires the same attributes/index mode. All inputs are
-    // Three primitive shapes with position, normal, uv; normalise to non-indexed.
-    const copies = group.map((g) => g.index ? g.toNonIndexed() : g.clone());
-    const merged = mergeGeometries(copies, false);
-    for (const c of copies) c.dispose();
+    // BufferGeometryUtils needs matching index modes. Cabin seats can share their
+    // indexed vertices, while the other parts keep the existing triangle layout.
+    const indexed = keepIndices && group.every(g => g.index);
+    const input = indexed ? group : group.map(g => g.index ? g.toNonIndexed() : g);
+    const merged = mergeGeometries(input, false);
+    if (!indexed) for (let i = 0; i < input.length; i++) {
+      if (input[i] !== group[i]) input[i].dispose();
+    }
     if (!merged) { out.push(...group); continue; }
     merged.userData = { ...group[0].userData };
     for (const g of group) g.dispose();

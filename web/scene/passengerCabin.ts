@@ -7,6 +7,9 @@ import { cabinRowsFor, type CabinRow } from "../../src/integration/flightcost.ts
 import { cabinOpenings } from "./features.ts";
 import { fuselageHalfWidthAt, fuselageSection } from "./shapes.ts";
 import { compactDetails, type DetailTone } from "./systemDetails.ts";
+import { cabinArmrest, cabinBankFrame, cabinSeatTemplate } from "./cabinSeats.ts";
+import { cabinGalley } from "./cabinGalley.ts";
+import { cabinLavatory } from "./cabinLavatory.ts";
 
 export interface PassengerCabinModule {
   role: "lavatory" | "galley" | "wardrobe";
@@ -34,10 +37,11 @@ export interface PlacedCabinRow extends CabinRow {
 }
 export interface PassengerCabinLayout {
   id: string;
+  floorY: number;
   seatCount: number;
   rows: PlacedCabinRow[];
   doorZones: CabinDoorZone[];
-  modules: PassengerCabinModule[];
+  modules: (PassengerCabinModule & { heightM: number })[];
   pitchScale: number;
   capacityWarning?: string;
 }
@@ -50,6 +54,7 @@ export interface PassengerCabinPackage {
 
 const EPS = 1e-7;
 const SEAT_DEPTH = .63;
+const SKIN_CLEARANCE = .045;
 const overlaps = (a: CabinDoorZone, b: CabinDoorZone) => a.x1 > b.x0 + EPS && a.x0 < b.x1 - EPS;
 
 function unionIntervals(zones: CabinDoorZone[]): CabinDoorZone[] {
@@ -96,8 +101,8 @@ export function passengerCabinLayout(def: AircraftDefinition, spec: PassengerCab
     scale = low;
     rows = place(scale);
   }
-  return { id: spec.id, seatCount: rows.reduce((n, r) => n + r.seats, 0), rows, doorZones,
-    modules: spec.modules.map(m => ({ ...m })), pitchScale: scale,
+  return { id: spec.id, floorY: spec.floorY, seatCount: rows.reduce((n, r) => n + r.seats, 0), rows, doorZones,
+    modules: spec.modules.map(m => ({ ...m, heightM: m.heightM ?? (m.role === "galley" ? 1.84 : 1.94) })), pitchScale: scale,
     ...(scale < .99999 ? { capacityWarning: `Эскизный шаг кресел уменьшен до ${Math.round(Math.min(...rows.map(r => r.actualPitchM)) * 100)} см, чтобы сохранить ${def.systems.seats} мест и свободные выходы. Расчётная компоновка не изменена.` } : {}) };
 }
 
@@ -119,24 +124,49 @@ export function buildPassengerCabin(def: AircraftDefinition, spec: PassengerCabi
     // without constructing a new parametric box just to replace its buffers.
     return new THREE.BufferGeometry().copy(template);
   };
-  const push = (g: THREE.BufferGeometry, role: string, tone: DetailTone, side: -1 | 0 | 1 = 0) => {
+  const widthInsideSkin = (x: number, y: number) => Math.max(0, fuselageHalfWidthAt(f, x, y) - SKIN_CLEARANCE);
+  const push = (g: THREE.BufferGeometry, role: string, tone: DetailTone, side: -1 | 0 | 1 = 0,
+    room?: PassengerCabinLayout["modules"][number]) => {
     // Clip all vertices, rather than testing just seat cushions. This includes the
     // reclined seat backs, high cabinet corners, and tapered nose/tail floors.
     const positions = g.getAttribute("position");
+    const innerZ = room ? Math.min(Math.abs(room.z0), Math.abs(room.z1)) : 0;
+    let clipped = false;
     for (let i = 0; i < positions.count; i++) {
       const x = positions.getX(i), rawY = positions.getY(i);
-      const key = `${x}:${rawY}`;
+      const key = room ? `${x}:${rawY}:${innerZ}:${room.heightM}` : `${x}:${rawY}`;
       let skin = skinCache.get(key);
       if (!skin) {
         const section = fuselageSection(f, x);
-        const y = THREE.MathUtils.clamp(rawY, section.cy - section.hh + .045, section.cy + section.hh - .045);
-        skin = { y, width: Math.max(0, fuselageHalfWidthAt(f, x, y) - .045) };
+        let y = THREE.MathUtils.clamp(rawY, section.cy - section.hh + SKIN_CLEARANCE, section.cy + section.hh - SKIN_CLEARANCE);
+        let width = widthInsideSkin(x, y);
+        if (room && width < innerZ) {
+          // At a tapered station, trim the upper corner toward the barrel
+          // center instead of moving the module wall into the aisle.
+          let inside = THREE.MathUtils.clamp(section.cy, floor, floor + room.heightM);
+          let outside = y;
+          if (widthInsideSkin(x, inside) >= innerZ) {
+            for (let step = 0; step < 16; step++) {
+              const mid = (inside + outside) / 2;
+              if (widthInsideSkin(x, mid) >= innerZ) inside = mid;
+              else outside = mid;
+            }
+            y = inside;
+            width = widthInsideSkin(x, y);
+          }
+        }
+        skin = { y, width };
         skinCache.set(key, skin);
       }
-      positions.setXYZ(i, x, skin.y, THREE.MathUtils.clamp(positions.getZ(i), -skin.width, skin.width));
+      const z = positions.getZ(i), limitedZ = THREE.MathUtils.clamp(z, -skin.width, skin.width);
+      if (skin.y === rawY && z === limitedZ) continue;
+      positions.setXYZ(i, x, skin.y, limitedZ);
+      clipped = true;
     }
-    positions.needsUpdate = true;
-    g.computeVertexNormals();
+    if (clipped) {
+      positions.needsUpdate = true;
+      g.computeVertexNormals();
+    }
     g.userData = { ...g.userData, cabinRole: role, tone, side };
     if (!roleGroups.has(role)) roleGroups.set(role, []);
     roleGroups.get(role)!.push(g);
@@ -147,6 +177,8 @@ export function buildPassengerCabin(def: AircraftDefinition, spec: PassengerCabi
     g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
     push(g, role, tone, side);
   };
+  const economySeat = cabinSeatTemplate(false), widerSeat = cabinSeatTemplate(true);
+  const armrest = cabinArmrest();
   for (const row of layout.rows) for (const side of [-1, 1] as const) {
     const count = side === -1 ? row.leftSeats : row.rightSeats;
     if (!count) continue;
@@ -154,33 +186,29 @@ export function buildPassengerCabin(def: AircraftDefinition, spec: PassengerCabi
     const inner = spec.aisleWidthM / 2 + .025;
     const outer = Math.min(spec.seatOuterZ, ...[row.x0, row.x1].map(x => fuselageHalfWidthAt(f, x, floor + .65) - .08));
     const width = (outer - inner) / perBank;
-    const zRange = (a: number, b: number): [number, number] => side === 1 ? [a, b] : [-b, -a];
-    const seatBox = (tone: DetailTone, a: number, b: number, y0: number, y1: number, za: number, zb: number, round = false) => {
-      const [z0, z1] = zRange(za, zb);
-      box("seats", tone, row.x0 + a, row.x0 + b, floor + y0, floor + y1, z0, z1, side, round);
-    };
+    const seat = row.class === "economy" ? economySeat : widerSeat;
     for (let k = 0; k < count; k++) {
-      const z0 = inner + k * width + .026, z1 = inner + (k + 1) * width - .026;
-      seatBox("detailAir", .055, .48, .36, .465, z0, z1, true);
-      // Reclined back and headrest; rear face carries the folded tray-table.
-      const back = shapeBox(.095, .74, z1 - z0, true);
-      back.translate(0, .37, 0); back.rotateZ(-.14);
-      back.translate(row.x0 + .465, floor + .43, side * (z0 + z1) / 2);
-      push(back, "seats", "detailAir", side);
-      seatBox("detailPanel", .54, .60, .91, 1.18, z0 + .025, z1 - .025);
-      seatBox("detailPanel", .56, .585, .56, .85, z0 + .04, z1 - .04);
-      seatBox("detailDark", .586, .595, .80, .825, z0 + .12, z1 - .12);
+      const center = side * (inner + (k + .5) * width);
+      for (const { geometry, tone } of seat) {
+        push(geometry.clone().scale(1, 1, width).translate(row.x0, floor, center), "seats", tone, side);
+      }
     }
     for (let k = 0; k <= count; k++) {
-      const z = inner + k * width;
-      seatBox("detailDark", .12, .51, .575, .625, z - .022, z + .022);
+      const z = side * (inner + k * width);
+      const wideCenterArmrest = row.class !== "economy" && k > 0 && k < count;
+      for (const { geometry, tone } of armrest) {
+        const placed = geometry.clone();
+        if (wideCenterArmrest) placed.scale(1, 1, 2);
+        push(placed.translate(row.x0, floor, z), "seats", tone, side);
+      }
     }
-    for (const z of [inner + .11, inner + count * width - .11]) {
-      for (const x of [.12, .41]) seatBox("detailSteel", x, x + .027, .035, .36, z - .018, z + .018);
-      seatBox("detailDark", .08, .49, .018, .046, z - .025, z + .025);
+    const inset = Math.min(.11, count * width / 4);
+    const frame = cabinBankFrame(side * (inner + inset), side * (inner + count * width - inset));
+    for (const { geometry, tone } of frame) {
+      push(geometry.translate(row.x0, floor, 0), "seats", tone, side);
     }
-    seatBox("detailSteel", .08, .105, .105, .13, inner + .05, inner + count * width - .05);
   }
+  for (const { geometry } of [...economySeat, ...widerSeat, ...armrest]) geometry.dispose();
 
   // Thin floor panels follow the local skin; do not create solid cabin blocks.
   for (let x = spec.floorStartX; x < spec.floorEndX - EPS; x += .5) {
@@ -209,49 +237,39 @@ export function buildPassengerCabin(def: AircraftDefinition, spec: PassengerCabi
     }
   }
 
-  for (const m of spec.modules) {
-    const y1 = floor + (m.heightM ?? (m.role === "galley" ? 1.84 : 1.94));
+  for (const m of layout.modules) {
+    const height = m.heightM;
+    const y1 = floor + height;
     const side = (m.z0 + m.z1) / 2 >= 0 ? 1 : -1;
     const faceZ = side === 1 ? m.z0 : m.z1;
     const role = m.role;
-    // An open-topped thin enclosure makes the service room readable in cutaway.
+    if (role === "galley" || role === "lavatory") {
+      const build = role === "galley" ? cabinGalley : cabinLavatory;
+      for (const { geometry, tone, feature } of build(m.x1 - m.x0, m.z1 - m.z0, height)) {
+        // A half-turn keeps the equipment facing the aisle on either side.
+        if (side === -1) geometry.rotateY(Math.PI);
+        geometry.translate(side === 1 ? m.x0 : m.x1, floor, faceZ);
+        if (feature) geometry.name = feature;
+        // Service modules move with the cabin, so tiles can share a material
+        // batch even when installed on opposite sides.
+        push(geometry, role, tone, 0, m);
+      }
+      continue;
+    }
+
+    // Thin wardrobe partitions match the service module footprint.
     box(role, "detailPanel", m.x0, m.x0 + .045, floor, y1, m.z0, m.z1, side);
     box(role, "detailPanel", m.x1 - .045, m.x1, floor, y1, m.z0, m.z1, side);
     box(role, "detailPanel", m.x0, m.x1, floor, y1, side === 1 ? m.z1 - .035 : m.z0,
       side === 1 ? m.z1 : m.z0 + .035, side);
     const face = (tone: DetailTone, x0: number, x1: number, low: number, high: number, thick = .028) =>
       box(role, tone, x0, x1, floor + low, floor + high, faceZ - thick / 2, faceZ + thick / 2, side, true);
-    if (role === "lavatory") {
-      face("detailPanel", m.x0 + .06, m.x1 - .06, .025, y1 - floor - .04);
-      face("detailSteel", m.x0 + .13, m.x0 + .17, .89, 1.0, .05);
-      face("detailDark", m.x0 + .12, m.x0 + .19, 1.55, 1.61, .031);
-      // Toilet pedestal, pan rim and washbasin remain visible from above.
-      const midX = (m.x0 + m.x1) / 2, midZ = (m.z0 + m.z1) / 2;
-      box(role, "detailPanel", midX - .16, midX + .16, floor + .08, floor + .41, midZ - .17, midZ + .17, side, true);
-      const pan = new THREE.TorusGeometry(.17, .035, 6, 18);
-      pan.rotateX(Math.PI / 2); pan.scale(.9, 1, 1.15); pan.translate(midX, floor + .43, midZ);
-      push(pan, role, "detailPanel", side);
-      box(role, "detailSteel", m.x0 + .07, m.x0 + .32, floor + .81, floor + .85,
-        m.z0 + .10, m.z1 - .10, side, true);
-    } else if (role === "galley") {
-      const width = m.x1 - m.x0;
-      const columns = Math.max(1, Math.round(width / .45));
-      for (let i = 0; i < columns; i++) {
-        const a = m.x0 + .04 + i * (width - .08) / columns, b = m.x0 + .04 + (i + 1) * (width - .08) / columns;
-        face("detailSteel", a + .015, b - .015, .07, .91);
-        face("detailDark", a + .055, b - .055, .78, .815, .042);
-        face("detailPanel", a + .015, b - .015, 1.04, Math.min(1.73, y1 - floor - .04));
-        face("detailDark", a + .055, b - .055, 1.17, 1.4, .035);
-      }
-      box(role, "detailDark", m.x0 + .03, m.x1 - .03, floor + .94, floor + .99, m.z0, m.z1, side, true);
-    } else {
-      face("detailPanel", m.x0 + .05, m.x1 - .05, .04, y1 - floor - .04);
-      face("detailSteel", m.x1 - .14, m.x1 - .10, .92, 1.10, .048);
-    }
+    face("detailPanel", m.x0 + .05, m.x1 - .05, .04, height - .04);
+    face("detailSteel", m.x1 - .14, m.x1 - .10, .92, 1.10, .048);
   }
   const furnishings: THREE.BufferGeometry[] = [], operatorItems: THREE.BufferGeometry[] = [];
   for (const [role, geometries] of roleGroups) {
-    const compacted = compactDetails(geometries);
+    const compacted = compactDetails(geometries, role === "seats" || role === "galley" || role === "lavatory");
     for (const [index, g] of compacted.entries()) {
       g.userData.cabinRole = role;
       g.userData.cabinLayoutId = layout.id;

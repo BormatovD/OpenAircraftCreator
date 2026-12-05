@@ -53,6 +53,11 @@ test("Passenger cabin: every rendered preset stays inside its own skin with exac
     assert.ok(built.furnishings.some(g => g.userData.cabinRole === "overheadBins"));
     const widthCache = new Map<string, number>();
     for (const g of [...built.furnishings, ...built.operatorItems]) {
+      const role = g.userData.cabinRole;
+      const seats = role === "seats";
+      const service = role === "galley" || role === "lavatory";
+      const rooms = service ? built.layout.modules.filter(room => room.role === role) : [];
+      if (seats || service) assert.ok(g.index, `${id}/${role}: geometry lost its shared vertices`);
       const p = g.getAttribute("position"), normals = g.getAttribute("normal");
       for (let i = 0; i < p.count; i++) {
         const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
@@ -64,7 +69,18 @@ test("Passenger cabin: every rendered preset stays inside its own skin with exac
         assert.ok(y <= section.cy + section.hh + 1e-5 && y >= section.cy - section.hh - 1e-5,
           `${id}/${layout?.id}/${g.userData.cabinRole}: vertical skin penetration`);
         assert.ok(Math.abs(z) <= width + 1e-5, `${id}/${layout?.id}/${g.userData.cabinRole}: lateral skin penetration`);
-        if (g.userData.cabinRole === "seats") assert.ok(Math.abs(z) >= spec.aisleWidthM / 2 - 1e-5, `${id}: seat in aisle`);
+        if (seats) {
+          assert.ok(Math.abs(z) >= spec.aisleWidthM / 2 - 1e-5, `${id}: seat in aisle`);
+          assert.ok(built.layout.rows.some(row => row.x0 - 1e-5 <= x && x <= row.x1 + 1e-5),
+            `${id}/${layout?.id}: seat vertex outside the planned row envelopes`);
+        }
+        if (service) {
+          assert.ok(Math.abs(z) >= spec.aisleWidthM / 2 - 1e-5, `${id}/${role}: equipment in aisle`);
+          assert.ok(rooms.some(room => x >= room.x0 - 1e-5 && x <= room.x1 + 1e-5 &&
+            z >= room.z0 - 1e-5 && z <= room.z1 + 1e-5 &&
+            y >= spec.floorY - 1e-5 && y <= spec.floorY + room.heightM + 1e-5),
+          `${id}/${layout?.id}/${role}: equipment outside its module`);
+        }
       }
       g.dispose();
     }

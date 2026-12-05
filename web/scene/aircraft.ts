@@ -23,6 +23,7 @@ import { mainDoors, noseDoors } from "./gearBay.ts";
 import { boeing737StowAngle } from "./boeing737Gear.ts";
 import { mainLandingGear, noseLandingGear } from "./landingGear.ts";
 import { cockpitGlazing } from "./cockpit.ts";
+import { a320FlightDeck } from "./a320FlightDeck.ts";
 import { fleetCabin } from "./fleetCabin.ts";
 import { tu214Cabin } from "./tu214Cabin.ts";
 import type { PassengerCabinLayout } from "./passengerCabin.ts";
@@ -77,6 +78,7 @@ export interface AircraftModel {
   /** Развёртка киля (u, v) → точка вида сбоку AC (x, y) — для логотипа окраски. */
   finXY: (u: number, v: number) => [number, number];
   cabin: PassengerCabinLayout;
+  captainEye?: THREE.Vector3;
   apu: { name: string; note: string; direction: THREE.Vector3 };
   parts: Map<string, Part>;
   groundY: number;
@@ -1108,7 +1110,8 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
 
   // ——— Бортовые системы (внутри фюзеляжа, при разлёте поднимаются над ним ярусами) ———
   add("avionics", avionicsRack(2.95), v3(0, 6.5, 0), v3(-1, 1, -1.5));
-  add("instruments", instrumentPanel(3.0), v3(-1.5, 8.2, 0), v3(-1.2, 1, 1.5));
+  const flightDeck = def.id === A320CEO.id ? a320FlightDeck(f) : undefined;
+  add("instruments", flightDeck?.geometry ?? instrumentPanel(3.0), v3(-1.5, 8.2, 0), v3(-1.2, 1, 1.5));
   add("electrical.generation", electricalBay(5.4), v3(0, 6.5, 0), v3(0, 1, 1.8));
   // Бортовая кабельная сеть: трассы жгутов (над потолком салона, под полом, в крыло к двигателю, в киль, в нос),
   // каждый жгут — пучок отдельных проводов с хомутами. Число проводов в пучке ∝ массе сети: облегчение убирает
@@ -1242,7 +1245,8 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
     harnessStrands = strands;
     return true;
   }
-  const model = { root, parts, cabin: cabin.layout, apu: apuInfo, groundY, lengthM: L, wingLeX: wingRoot.x, finXY, updateHarness };
+  const model: AircraftModel = { root, parts, cabin: cabin.layout, captainEye: flightDeck?.captainEye,
+    apu: apuInfo, groundY, lengthM: L, wingLeX: wingRoot.x, finXY, updateHarness };
   cabinGeometry.set(model, { key, geometry: cabin });
   return model;
 }
