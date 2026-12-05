@@ -43,7 +43,7 @@ PINNED_SHA="$(git rev-parse --verify 'HEAD^{commit}')"
 [[ -z "$(git status --porcelain --untracked-files=all)" ]] || { echo 'Commit or stash local changes before deploying.' >&2; exit 1; }
 npm test
 npm run typecheck
-npm run build
+npm run build:site
 [[ -s dist/index.html ]] || { echo 'Build did not produce dist/index.html.' >&2; exit 1; }
 [[ "$(git rev-parse --verify 'HEAD^{commit}')" == "$PINNED_SHA" ]] || { echo 'HEAD changed during the build.' >&2; exit 1; }
 [[ -z "$(git status --porcelain --untracked-files=all)" ]] || { echo 'Source changed during the build.' >&2; exit 1; }

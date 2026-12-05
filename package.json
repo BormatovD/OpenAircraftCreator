@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "vite",
     "build": "node scripts/generate-seo.mjs && vite build",
+    "build:site": "npm run build -- --mode site",
     "calibrate": "node scripts/calibrate-a320.ts",
     "masses": "node scripts/masses-a320.ts",
     "levers": "node scripts/levers-demo.ts",
@@ -33,6 +34,8 @@
   },
   "dependencies": {
     "@fontsource/ibm-plex-sans": "^5.3.0",
+    "docx": "9.16.2",
+    "jspdf": "4.2.1",
     "katex": "^0.16.22",
     "three": "^0.187.0"
   }

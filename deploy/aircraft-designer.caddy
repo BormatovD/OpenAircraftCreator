@@ -1,5 +1,5 @@
 # Deploy with init-server.sh, replacing aircraft-designer.app.
-# Static Vite single-HTML build. No backend, database or Node process on VPS.
+# Static Vite build. No backend, database or Node process on VPS.
 aircraft-designer.app {
     root * /srv/aircraft-designer/current
     encode zstd gzip

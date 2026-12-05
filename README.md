@@ -77,8 +77,11 @@ npm run inspect:fcom-phases # паспорт и диагностика фаз A3
 npm run inspect:fcom-batch # A320 CES phases/cruise и 757 LRC; обновляет data/validation-fcom-batch.json
 npm run dev          # 3D-модель в браузере с живой перезагрузкой (http://localhost:5173)
 npm run build        # один офлайн-файл dist/index.html
+npm run build:site   # статическая сборка с загрузкой генератора документов по запросу
 npm run typecheck
 ```
+
+В панели результатов кнопка «Экспорт документов» сохраняет отчёт PDF и редактируемое ТЗ DOCX с общим идентификатором снимка. Полную проверку каталога и рычагов в обоих режимах запускает `REPORT_EXPORT_MATRIX=all REPORT_EXPORT_PDF_TEXT=1 node --test test/report-export.test.ts`. При проверке текста PDF нужен Poppler (`pdftotext`).
 
 ## Что внутри
 
