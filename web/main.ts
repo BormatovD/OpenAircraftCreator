@@ -14,6 +14,8 @@ import { type AircraftDefinition } from "../src/definition.ts";
 import { type Evaluation, evaluate } from "../src/evaluate.ts";
 import { type MassNode, NODES } from "../src/mass/massTree.ts";
 import { evaluateConfiguration } from "../src/integration/configuration.ts";
+import { setupReportExport } from "./reports/export.ts";
+import { createReportSnapshot, type ReportSnapshotV1 } from "./reports/snapshot.ts";
 import { engineCycle, tsfcFactor } from "../src/propulsion.ts";
 import { renderMethod } from "./method.ts";
 import { fetchPassport, passportRows, passportSnapshotDate, savedPassports, type Passport } from "./passport.ts";
@@ -211,8 +213,17 @@ let redesignWorker: Worker | null = null;
 let activeRedesign: { request: RedesignRequest; started: number } | null = null;
 let nextRedesignId = 0;
 let waitingForRedesignFrame = false;
+let redesignCompletion: Promise<"idle" | "error"> | undefined;
+let resolveRedesign: ((status: "idle" | "error") => void) | undefined;
 
 function updateRedesignStatus(status: "idle" | "pending" | "error"): void {
+  if (status === "pending") {
+    redesignCompletion ??= new Promise((resolve) => { resolveRedesign = resolve; });
+  } else {
+    resolveRedesign?.(status);
+    redesignCompletion = undefined;
+    resolveRedesign = undefined;
+  }
   state.busy = status === "pending";
   document.body.classList.toggle("busy", state.busy);
   $("redesign-progress").hidden = !state.busy;
@@ -2437,6 +2448,36 @@ function renderFlightCostRoute(): void {
   output.dataset.blockMin = String(route.blockMin);
 }
 $("fc-load").addEventListener("input", renderFlightCostRoute);
+
+if (!cardPreview) {
+  let exported: { calculation: typeof result; snapshot: ReportSnapshotV1 } | undefined;
+  setupReportExport(async () => {
+    finishPendingCalculation();
+    if (await redesignCompletion === "error") throw new Error("Перепроектирование завершилось ошибкой.");
+    if (exported?.calculation === result) return exported.snapshot;
+    const { aircraftId, layoutId, values, mode, scenarioId, evolution } = accepted;
+    const stock = evolution ? AIRCRAFT[aircraftId] : definitionFor(aircraftId);
+    const layout = layoutFor(aircraftId, layoutId);
+    const scenario = SCENARIOS.find((s) => s.id === scenarioId);
+    const snapshot = createReportSnapshot({
+      id: Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) => byte.toString(16).padStart(2, "0")).join(""),
+      createdAt: new Date().toISOString(),
+      modelVersion: __OAC_MODEL_REVISION__,
+      aircraftId,
+      aircraftLabel: aircraftLabel(aircraftId),
+      configuration: layout ? withCabinLayout(stock, layout) : stock,
+      mode,
+      values,
+      scenario: evolution ? { id: evolution.stageId, title: evolution.label } : scenario && { id: scenario.id, title: scenario.title },
+      missionFeasibility: result.evolution && result.evolutionControlFeasible !== undefined
+        ? { base: result.evolutionControlFeasible, variant: result.evolution.feasible }
+        : undefined,
+      calculation: result,
+    });
+    exported = { calculation: result, snapshot };
+    return snapshot;
+  });
+}
 
 function currentFlightCostDesign() {
   finishPendingCalculation();

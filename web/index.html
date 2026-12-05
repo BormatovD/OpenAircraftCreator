@@ -180,6 +180,7 @@
           <div class="passport-caption">Паспорт типа · <a id="passport-source" target="_blank" rel="noopener noreferrer">FlightCost</a><span id="passport-status"></span></div>
           <dl id="passport-body" class="passport-grid"></dl>
         </details>
+        <button type="button" class="report-open" id="report-open" aria-haspopup="dialog">Экспорт документов</button>
         <div class="tabs" role="tablist" id="right-tabs">
           <button role="tab" data-rtab="pr" aria-selected="true">Дальность</button>
           <button role="tab" data-rtab="drag" aria-selected="false">Сопротивление</button>
@@ -251,6 +252,18 @@
     </aside>
 
     <article id="method" class="method" hidden></article>
+
+    <dialog id="report-dialog" class="report-dialog" aria-labelledby="report-heading">
+      <h2 id="report-heading">Документы расчёта</h2>
+      <p id="report-context"></p>
+      <div class="report-actions">
+        <button type="button" data-report-format="pdf">Скачать отчёт PDF</button>
+        <button type="button" data-report-format="docx">Скачать ТЗ DOCX</button>
+      </div>
+      <p id="report-status" role="status"></p>
+      <a id="report-download" hidden></a>
+      <form method="dialog"><button type="submit">Закрыть</button></form>
+    </dialog>
 
     <script type="module" src="./main.ts"></script>
   </body>

@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import { viteSingleFile } from "vite-plugin-singlefile";
 
@@ -15,8 +16,9 @@ function modelRevision(): string {
 }
 
 // npm run dev   — живая разработка (web/), ядро импортируется из src/ напрямую.
-// npm run build — один офлайн-файл dist/index.html: three.js, ядро, шрифт и стили внутри.
-export default defineConfig({
+// npm run build сохраняет автономный dist/index.html. Сборка для сайта загружает
+// обработчик документов отдельным запросом при первом экспорте.
+export default defineConfig(({ mode }) => ({
   root: "web",
   define: { __OAC_MODEL_REVISION__: JSON.stringify(modelRevision()) },
   server: {
@@ -34,10 +36,23 @@ export default defineConfig({
       },
     },
   },
+  resolve: {
+    alias: mode === "site" ? [] : [{
+      find: "./worker.ts?worker",
+      replacement: fileURLToPath(new URL("./web/reports/worker.ts", import.meta.url)) + "?worker&inline",
+    }],
+  },
+  worker: {
+    rolldownOptions: {
+      // jsPDF uses these only for HTML and SVG import. Reports draw text and tables.
+      external: ["html2canvas", "dompurify", "canvg"],
+      output: { codeSplitting: false },
+    },
+  },
   plugins: [viteSingleFile()],
   build: {
     outDir: "../dist",
     emptyOutDir: true,
     assetsInlineLimit: 100_000_000,
   },
-});
+}));

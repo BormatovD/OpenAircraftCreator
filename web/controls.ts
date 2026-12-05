@@ -416,17 +416,22 @@ export function isChanged(c: Control, def: AircraftDefinition, value: number | b
   return Math.abs((value as number) - c.base(def)) > c.step / 2;
 }
 
-/** Рычаги для ядра — только те, что сдвинуты от значений выбранного самолёта. */
+/** Параметры, отклонённые от базы и включённые в расчёт. */
+export function changedControls(def: AircraftDefinition, values: Values): Control[] {
+  return controlsFor(def).filter((control) =>
+    // При LRC сохранённый постоянный Мах не участвует в расчёте.
+    !(control.id === "mach" && values.lrc === true) && isChanged(control, def, values[control.id]),
+  );
+}
+
 export function leversFor(def: AircraftDefinition, values: Values): Lever[] {
-  const out: Lever[] = [];
-  for (const c of controlsFor(def)) {
-    // Ползунок хранит выбранный постоянный Мах, но при LRC скорость задаёт таблица.
-    if (c.id === "mach" && values.lrc === true) continue;
-    const v = values[c.id];
-    if (!isChanged(c, def, v)) continue;
-    out.push(c.kind === "toggle" ? c.toLever(v as boolean) : c.toLever(v as number));
-  }
-  return out;
+  return changedControls(def, values).map((control) => leverForControl(control, values));
+}
+
+export function leverForControl(control: Control, values: Values): Lever {
+  return control.kind === "toggle"
+    ? control.toLever(values[control.id] as boolean)
+    : control.toLever(values[control.id] as number);
 }
 
 export interface Scenario {
