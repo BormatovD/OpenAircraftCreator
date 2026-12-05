@@ -37,6 +37,22 @@
   --detailFuel: #7ba9a0;
   --detailElectrical: #d1a761;
   --detailAir: #91b8c6;
+  --detailSeatFabric: #334968;
+  --detailSeatAccent: #657f9d;
+  --cockpitSlate: #526b80;
+  --cockpitTrim: #394d60;
+  --cockpitFace: #27394b;
+  --cockpitGrip: #1b242e;
+  --cockpitFabric: #365171;
+  --cockpitHarness: #869199;
+  --cockpitMetal: #798c9b;
+  --cockpitMark: #d3dee6;
+  --cockpitRed: #c34640;
+  --cockpitAmber: #e8ab57;
+  --cockpitDisplay: #ffffff;
+  --cockpitGlass: #a7c7d8;
+  --cockpitHeadliner: #707e90;
+  --cockpitFloor: #374554;
   --antenna: #8a959e;
   --exhaust: #1a1d20;
   --good: #8fd18a;
@@ -71,6 +87,8 @@
   --detailFuel: #4c9185;
   --detailElectrical: #ba8746;
   --detailAir: #769cad;
+  --detailSeatFabric: #2b3d58;
+  --detailSeatAccent: #506b8b;
   --antenna: #7d8892;
   --exhaust: #2a2e33;
   --good: #2e7d32;
@@ -1771,6 +1789,30 @@ button.kpi-tile {
   font-size: 12px;
   min-width: 0;
 }
+.interior-views {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  font-size: 12px;
+}
+.interior-views button {
+  min-width: 0;
+  padding: 5px 3px;
+}
+.interior-views button:nth-child(n + 5) {
+  grid-column: span 2;
+}
+.interior-views button[data-interior-view="cockpit"]:has(+ button[hidden]) {
+  grid-column: 1 / -1;
+}
+.interior-views button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--bg);
+  font-weight: 600;
+}
+.interior-views button:focus-visible {
+  outline-color: currentColor;
+  outline-offset: -3px;
+}
 .view-options {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(96px, 1fr);
@@ -2274,6 +2316,45 @@ button.kpi-tile {
 }
 .aircraft-preview canvas { cursor: grab; }
 .aircraft-preview canvas:active { cursor: grabbing; }
+.cockpit-review body > :not(#viewport),
+.cockpit-review #viewport > :not(canvas, #cockpit-view-controls) { display: none !important; }
+.cockpit-review #viewport {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+}
+.cockpit-review canvas { cursor: grab; }
+.cockpit-review canvas:active { cursor: grabbing; }
+#cockpit-view-controls {
+  position: absolute;
+  z-index: 1;
+  top: max(12px, env(safe-area-inset-top));
+  left: max(12px, env(safe-area-inset-left));
+  max-width: calc(100% - max(12px, env(safe-area-inset-left)) - max(12px, env(safe-area-inset-right)));
+  border: 1px solid var(--panel-edge);
+  border-radius: 8px;
+  color: var(--ink);
+  background: var(--panel);
+}
+#cockpit-view-controls[open] {
+  width: 280px;
+}
+#cockpit-view-controls summary {
+  min-height: 44px;
+  padding: 12px 14px;
+  cursor: pointer;
+}
+#cockpit-view-controls summary::marker { color: var(--accent); }
+#cockpit-view-controls summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+#cockpit-view-controls .interior-views {
+  margin: 0 8px 8px;
+}
 .constraint-evidence { margin-top: 4px; color: var(--ink-soft); font-size: 11px; }
 .constraint-evidence summary { cursor: pointer; }
 .constraint-evidence[open] .c-source { overflow-wrap: anywhere; }
@@ -2354,6 +2435,7 @@ body.method-mode .mobile-actions, body.method-mode .mobile-sheet { display: none
   body:not(.method-mode) .bar { padding-top: max(5px, env(safe-area-inset-top)); }
   .mobile-actions { gap: 4px; align-items: stretch; }
   .mobile-actions button { flex: 1 1 0; min-width: 0; padding: 8px 3px; font-size: 13px; }
+  .interior-views button { min-height: 44px; }
   .mobile-actions button[aria-expanded="true"] { background: color-mix(in srgb, var(--accent) 20%, var(--panel)); box-shadow: inset 0 -3px var(--accent), 0 2px 12px #0005; }
   #mobile-options[aria-expanded="true"] { border-color: var(--accent); box-shadow: inset 0 -2px var(--accent); }
   .mobile-sheet-content { overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; min-height: 0; padding: 10px 12px 16px; }

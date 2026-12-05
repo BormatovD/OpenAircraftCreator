@@ -7,9 +7,36 @@ import { acX, modelX, fuselagePlugs } from "../web/scene/shapes.ts";
 import { cabinOpenings, cabinWindows, cargoOpenings } from "../web/scene/features.ts";
 import { B757_RB211, B757_PW2037 } from "../src/aircraft/b757.ts";
 import { aircraftGeometryKey, buildAircraft } from "../web/scene/aircraft.ts";
+import { a320FlightDeck } from "../web/scene/a320FlightDeck.ts";
 import * as THREE from "three";
 
 const near = (a: number, b: number, tolerance = 1e-8) => assert.ok(Math.abs(a - b) < tolerance, `${a} ≠ ${b}`);
+
+test("A320ceo: левый пилот видит остекление, дисплей, сайдстик и рычаги тяги", () => {
+  useShapes(A320CEO);
+  const { captainEye, geometry } = a320FlightDeck(A320CEO.fuselage);
+  assert.ok(captainEye.z > 0);
+  const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+  const meshes = geometry.map(part => new THREE.Mesh(part, material));
+  const subjects = [
+    { target: [0, captainEye.y, captainEye.z], role: "liner", tone: "cockpitGlass" },
+    { target: [2.24, .077, .934], role: "panel", tone: "cockpitDisplay" },
+    { target: [2.70, .20, 1.19], role: "sidesticks", tone: "cockpitRed" },
+    { target: [2.83, .093, .058], role: "pedestal", tone: "cockpitGrip" },
+  ];
+  try {
+    for (const { target, role, tone } of subjects) {
+      const direction = new THREE.Vector3().fromArray(target).sub(captainEye).normalize();
+      const hit = new THREE.Raycaster(captainEye, direction).intersectObjects(meshes)[0]?.object;
+      assert.ok(hit instanceof THREE.Mesh, `Ожидался ${role}`);
+      assert.equal(hit.geometry.userData.cockpitRole, role);
+      assert.equal(hit.geometry.userData.tone, tone);
+    }
+  } finally {
+    for (const part of geometry) part.dispose();
+    material.dispose();
+  }
+});
 
 test("Переиспользование салона и жгутов при изменении проекта сохраняет геометрию", () => {
   const baseline = buildAircraft(A320CEO);
