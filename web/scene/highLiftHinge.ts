@@ -1,7 +1,7 @@
 import { type Object3D, Vector3 } from "three";
 
 export interface HighLiftHinge {
-  kind: "flap" | "slat" | "krueger";
+  kind: "flap" | "slat" | "krueger" | "spoiler";
   pivot: Vector3;
   axis: Vector3;
   angle: number;
@@ -21,6 +21,8 @@ export function applyHighLiftHinge(mesh: Object3D, h: HighLiftHinge, extension: 
   } else if (h.kind === "flap") {
     turn = f ** 1.6;
     travel = f ** .6;
+  } else if (h.kind === "spoiler") {
+    turn = f;
   }
   mesh.quaternion.setFromAxisAngle(h.axis, h.angle * turn);
   rotatedPivot.copy(h.pivot).applyQuaternion(mesh.quaternion);

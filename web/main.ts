@@ -138,6 +138,7 @@ const ABOUT_TAB = "about";
 const REVERSER_TAB = "Реверс";
 const MOUNTS_TAB = "Подвеска";
 const TRAVEL_TAB = "Ход механизма";
+const SPOILERS_TAB = "Спойлеры";
 // The preview moves only the scene, independently of the flight calculation.
 const CABIN_TAB = "Компоновка";
 const cabinPart = (id: string | null) => id === "furnishings" || id === "operatorItems";
@@ -157,12 +158,19 @@ function closeCabinService() {
 }
 const closeDetailView = () => reviewingCockpit() || reviewingSeats() || !!closeCabinService();
 const isCockpitGlazing = (tone: unknown) => tone === "glass" || tone === "glassFrame";
-const inspectionTravel = { gear: 1, highLift: 1, apu: .5 };
+const inspectionTravel = { gear: 1, highLift: 1, apu: .5, spoilers: .5 };
+type InspectionMechanism = keyof typeof inspectionTravel;
+const hasGroundSpoilers = (id: string | null) => id === "wing.highLift" && state.aircraftId === "a320ceo";
+const inspectingSpoilers = (id: string | null = state.selected) => state.drawerTab === SPOILERS_TAB && hasGroundSpoilers(id);
 function mechanismFor(id: string | null) {
   if (id === "gear.main" || id === "gear.nose") return "gear";
   if (id === "wing.highLift") return "highLift";
   if (id === "apu") return "apu";
   return null;
+}
+function inspectedMechanism(id: string | null = state.selected): InspectionMechanism | null {
+  if (inspectingSpoilers(id)) return "spoilers";
+  return state.drawerTab === TRAVEL_TAB ? mechanismFor(id) : null;
 }
 let exposeMounts = false;
 
@@ -808,12 +816,14 @@ function paintEdges(): void {
   if (!model) return;
   selectEdgeMat.color.set(css("--accent"));
   const closeDetail = closeDetailView();
+  const spoilers = inspectingSpoilers();
   for (const part of model.parts.values()) {
     const on = part.id === state.selected || !!state.focus?.has(part.id) || evolutionHighlights(part.id);
     const glass = inspectionGhost(part.id);
     part.group.traverse((o) => {
       if (o instanceof THREE.LineSegments && o.userData.isEdge) {
-        o.material = on ? selectEdgeMat : (o.userData.baseMat as THREE.Material);
+        const selected = on && (!spoilers || o.parent?.userData.hinge?.kind === "spoiler");
+        o.material = selected ? selectEdgeMat : (o.userData.baseMat as THREE.Material);
         o.visible = !glass && !closeDetail;
       }
     });
@@ -828,10 +838,11 @@ const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 
  */
 function pose(phase: { gear: number; flaps: number } = env.current, groundDrop = env.current.drop): void {
   if (!model) return;
-  const k = state.interiorView ? 0 : ease(state.explode);
-  const inspecting = state.drawerTab === TRAVEL_TAB ? mechanismFor(state.selected) : null;
+  const inspecting = inspectedMechanism();
+  const spoilers = inspecting === "spoilers";
+  const k = state.interiorView || spoilers ? 0 : ease(state.explode);
   const retraction = (1 - (inspecting === "gear" ? inspectionTravel.gear : phase.gear)) * (1 - k);
-  const flaps = inspecting === "highLift" ? inspectionTravel.highLift : phase.flaps;
+  const flaps = spoilers ? PHASES.landing.flaps : inspecting === "highLift" ? inspectionTravel.highLift : phase.flaps;
   // The truck levels under load on the runway. Blend to its free angle as the aircraft lifts.
   const unloaded = THREE.MathUtils.smoothstep(groundDrop, 0, PHASES.takeoff.groundDrop);
   const inspectingReverser = state.selected === "nacelles" && state.drawerTab === REVERSER_TAB;
@@ -881,7 +892,10 @@ function pose(phase: { gear: number; flaps: number } = env.current, groundDrop =
       // Механизация: выдвижение и поворот вокруг шарнира. Взлёт (≈0,45) — закрылки ≈10–15°, предкрылки ≈18°;
       // посадка — 40° и 27°. Каретка выдвигается быстрее, чем растёт угол (так устроен Фаулер).
       const h = o.userData.hinge as HighLiftHinge | null;
-      if (h) applyHighLiftHinge(o, h, flaps * (1 - kp));
+      if (h) {
+        const extension = h.kind === "spoiler" ? (spoilers ? inspectionTravel.spoilers : 0) : flaps;
+        applyHighLiftHinge(o, h, extension * (1 - kp));
+      }
       if (o.userData.hideRetracted) o.visible = gearUp < 0.08;
       const profile = o.geometry.userData.gearProfile;
       const legTravel = profile ? gearLegTravel(profile, gearUp) : gearUp;
@@ -1079,8 +1093,9 @@ function applySelection(): void {
   const cockpit = reviewingCockpit();
   const cockpitCutaway = cockpit && !!model.captainView;
   const closeDetail = closeDetailView();
+  document.documentElement.classList.toggle("spoiler-review", inspectingSpoilers());
   cockpitFill.visible = cockpitCutaway;
-  env.group.visible = !cardPreview && !inspectingCabin()
+  env.group.visible = !cardPreview && !inspectingCabin() && !inspectingSpoilers()
     && (!cockpit || pilotView()) && !(state.drawerTab === TRAVEL_TAB && state.selected === "apu" && $<HTMLInputElement>("expose-apu").checked);
   const assembledFan = !focus && state.selected !== "engines" && state.explode < 0.12;
   for (const part of model.parts.values()) {
@@ -1181,6 +1196,14 @@ function aimInside() {
   controls.update();
 }
 
+function aimAtSpoilers(): void {
+  const direction = new THREE.Vector3(.95, .36, -.24 * (selectedSide || 1)).normalize();
+  const distance = camera.position.distanceTo(controls.target);
+  camera.position.copy(controls.target).addScaledVector(direction, distance || 12);
+  camera.lookAt(controls.target);
+  controls.update();
+}
+
 const interiorViewButtons = Array.from($("interior-views").querySelectorAll<HTMLButtonElement>("[data-interior-view]"));
 const exteriorDirection = camera.position.clone().sub(controls.target).normalize();
 const availableCaptainView = () => accepted?.aircraftId === state.aircraftId ? model?.captainView : undefined;
@@ -1250,7 +1273,7 @@ function openInteriorView(view: InteriorView | null, zone: CabinZone = "front"):
   if (view === "pilot") $<HTMLDetailsElement>("cockpit-view-controls").open = false;
 }
 
-function select(id: string | null, hitSide = 0, interior?: { view: InteriorView; zone: CabinZone }): void {
+function select(id: string | null, hitSide = 0, interior?: { view: InteriorView; zone: CabinZone }, preferredTab?: string): void {
   const previousView = state.interiorView;
   const view = interior?.view ?? null;
   if (!previousView && view) exteriorDirection.copy(camera.position).sub(controls.target).normalize();
@@ -1269,7 +1292,8 @@ function select(id: string | null, hitSide = 0, interior?: { view: InteriorView;
   const showingAll = mobileLayout.matches && (mobileAllLevers || !$("mobile-settings-panel").hidden);
   if (mobileLayout.matches) { closeMobileConstraints(); $("mobile-results-panel").hidden = true; $("mobile-settings-panel").hidden = true; mobileAllLevers = false; }
   const side = id && individualSideParts.has(id) ? hitSide : 0;
-  const same = !interior && !showingAll && state.selected === id && (!side || side === selectedSide);
+  const same = !interior && !showingAll && state.selected === id && (!side || side === selectedSide)
+    && (!preferredTab || preferredTab === state.drawerTab);
   state.selected = same ? null : id;
   selectedSide = 0;
   if (state.selected) {
@@ -1285,7 +1309,8 @@ function select(id: string | null, hitSide = 0, interior?: { view: InteriorView;
     if (family) family.open = true;
     const groups = linkedGroups(state.selected);
     state.drawerOpen = !interior || (!mobileLayout.matches && view !== "pilot" && view !== "cockpit");
-    state.drawerTab = groups[0] ?? ABOUT_TAB;
+    state.drawerTab = preferredTab && groups.includes(preferredTab) ? preferredTab : groups[0] ?? ABOUT_TAB;
+    if (inspectingSpoilers()) aimAtSpoilers();
     if (cabinPart(state.selected) || state.selected === "apu") {
       $<HTMLSelectElement>("cabin-zone").value = interior?.zone ?? (state.selected === "operatorItems" ? "front" : "all");
       aimInside();
@@ -1384,7 +1409,11 @@ function frameCamera(): void {
   const area = sceneFrameArea();
   const selected = state.selected ? model.parts.get(state.selected) : undefined;
   const subject = selected?.group ?? model.root;
-  let points = meshFramePoints(subject, selectedSide);
+  const spoilers = inspectingSpoilers() ? subject.children.filter(mesh =>
+    mesh.userData.hinge?.kind === "spoiler" && (!selectedSide || mesh.userData.side === selectedSide)) : [];
+  const subjectPoints = () => spoilers.length
+    ? spoilers.flatMap(mesh => meshFramePoints(mesh)) : meshFramePoints(subject, selectedSide);
+  let points = subjectPoints();
   // Центр вращения выбранного узла должен совпадать с его конечной позой.
   const previous = selK;
   const next = state.selected ? 1 : 0;
@@ -1392,22 +1421,23 @@ function frameCamera(): void {
   if (next !== previous || phase.gear !== env.current.gear || phase.flaps !== env.current.flaps || phase.groundDrop !== env.current.drop) {
     selK = next;
     pose(phase, phase.groundDrop);
-    const final = meshFramePoints(subject, selectedSide);
+    const final = subjectPoints();
     if (selected && final.length) points = final;
     else points.push(...final);
     selK = previous;
     pose();
   }
-  if (selected && state.drawerTab === TRAVEL_TAB && mechanismFor(selected.id) === "gear") {
-    // Frame the sweep once, so the doors and truck stay in view while dragging the slider.
-    const extension = inspectionTravel.gear;
+  const mechanism = selected ? inspectedMechanism(selected.id) : null;
+  if (mechanism === "gear" || mechanism === "spoilers") {
+    // Fit the whole sweep once so comparisons and slider movement share the camera.
+    const extension = inspectionTravel[mechanism];
     for (const sample of [0, .25, .5, .75, 1]) {
       if (extension === sample) continue;
-      inspectionTravel.gear = sample;
+      inspectionTravel[mechanism] = sample;
       pose();
-      points.push(...meshFramePoints(subject, selectedSide));
+      points.push(...subjectPoints());
     }
-    inspectionTravel.gear = extension;
+    inspectionTravel[mechanism] = extension;
     pose();
   }
   if (reviewingCockpit() && !model.captainView) {
@@ -1502,6 +1532,7 @@ function linkedControls(id: string | null): Control[] {
 /** Группы рычагов агрегата — вкладки нижней панели. */
 function linkedGroups(id: string | null): string[] {
   const groups: string[] = [...new Set(linkedControls(id).map((c) => c.group))];
+  if (hasGroundSpoilers(id)) groups.unshift(SPOILERS_TAB);
   if (mechanismFor(id)) groups.unshift(TRAVEL_TAB);
   if (cabinPart(id)) groups.unshift(CABIN_TAB);
   if (id === "nacelles" && model?.parts.get(id)?.group.children.some(o =>
@@ -1741,13 +1772,26 @@ $("cabin-zone").addEventListener("change", () => {
   requestCameraFrame();
 });
 $("expose-apu").addEventListener("change", applySelection);
-$("travel-range").addEventListener("input", event => {
-  const mechanism = mechanismFor(state.selected);
-  if (!mechanism) return;
-  const pct = (event.currentTarget as HTMLInputElement).valueAsNumber;
-  inspectionTravel[mechanism] = pct / 100;
+const spoilerPositionButtons = Array.from($("spoiler-comparison").querySelectorAll<HTMLButtonElement>("button"));
+function syncTravelPosition(mechanism: InspectionMechanism): void {
+  const pct = Math.round(100 * inspectionTravel[mechanism]);
+  $<HTMLInputElement>("travel-range").value = String(pct);
   $("travel-position").textContent = pct + "%";
+  if (mechanism === "spoilers") for (const button of spoilerPositionButtons) {
+    button.setAttribute("aria-pressed", String(pct === Number(button.dataset.spoilerPosition)));
+  }
+}
+function setInspectionTravel(mechanism: InspectionMechanism, percent: number): void {
+  inspectionTravel[mechanism] = percent / 100;
+  syncTravelPosition(mechanism);
   pose();
+}
+$("travel-range").addEventListener("input", event => {
+  const mechanism = inspectedMechanism();
+  if (mechanism) setInspectionTravel(mechanism, (event.currentTarget as HTMLInputElement).valueAsNumber);
+});
+for (const button of spoilerPositionButtons) button.addEventListener("click", () => {
+  if (inspectingSpoilers()) setInspectionTravel("spoilers", Number(button.dataset.spoilerPosition));
 });
 let mobileAllLevers = false;
 function renderLevers(): void {
@@ -1772,7 +1816,9 @@ function renderLevers(): void {
   $("drawer-toggle").innerHTML = state.drawerOpen ? "Рычаги ▾" : `Рычаги ▴${nChanged ? ` <span class="badge">${nChanged}</span>` : ""}`;
   ($("reset") as HTMLButtonElement).disabled = !anyChanged;
   const n = sel ? result?.ev.masses.byId.get(sel) : null;
-  if (n && result) {
+  if (inspectingSpoilers(sel)) {
+    $("drawer-title").innerHTML = '<span class="swatch" style="background:var(--structure)"></span><b>Спойлеры A320ceo</b><span class="muted">ATA 27</span>';
+  } else if (n && result) {
     const d = fmtDeltaKg(n.kg - (result.base.masses.byId.get(n.id)?.kg ?? n.kg));
     $("drawer-title").innerHTML = `<span class="swatch" style="background:var(--${familyOf(n.id)})"></span><b>${n.label}</b>
       <span class="muted">${fmtKg(n.kg)}${d ? ` <em class="${d.startsWith("−") ? "good" : "bad"}">${d}</em>` : ""}${n.ata ? ` · ATA ${n.ata}` : ""}</span>`;
@@ -1787,6 +1833,7 @@ function renderLevers(): void {
   for (const b of $("drawer-tabs").querySelectorAll<HTMLButtonElement>("button"))
     b.onclick = () => {
       state.drawerTab = b.dataset.dtab!;
+      if (inspectingSpoilers()) aimAtSpoilers();
       applySelection();
       renderLevers();
       requestCameraFrame();
@@ -1796,8 +1843,9 @@ function renderLevers(): void {
   drawer.dataset.content = about ? "detail" : reverser ? "reverser" : "levers";
   $("reverser-panel").hidden = !reverser;
   $("detail").hidden = !about;
-  const mechanism = state.drawerTab === TRAVEL_TAB ? mechanismFor(sel) : null;
+  const mechanism = inspectedMechanism(sel);
   $("travel-panel").hidden = !mechanism;
+  $("spoiler-comparison").hidden = mechanism !== "spoilers";
   const cabin = state.drawerTab === CABIN_TAB && cabinPart(sel);
   $("cabin-panel").hidden = !cabin;
   $("apu-cutaway-view").hidden = mechanism !== "apu";
@@ -1819,12 +1867,15 @@ function renderLevers(): void {
     return;
   }
   if (mechanism) {
-    drawer.dataset.content = "travel";
-    $("gear-bay-view").hidden = state.selected !== "gear.main";
+    drawer.dataset.content = mechanism === "spoilers" ? "spoilers" : "travel";
+    $("gear-bay-view").hidden = mechanism !== "gear" || state.selected !== "gear.main";
+    syncTravelPosition(mechanism);
+    if (mechanism === "spoilers") {
+      $("travel-label").textContent = "Выпуск спойлеров";
+      $("travel-hint").textContent = "Крыло в посадочной конфигурации. Полный выпуск панелей — 50°.";
+      return;
+    }
     $("travel-label").textContent = mechanism === "gear" ? "Выпуск шасси" : "Выпуск механизации крыла";
-    const pct = Math.round(100 * inspectionTravel[mechanism]);
-    $<HTMLInputElement>("travel-range").value = String(pct);
-    $("travel-position").textContent = pct + "%";
     if (mechanism === "apu" && model) {
       $("travel-label").textContent = model.apu.name + " · створки воздухозаборника";
       $("travel-hint").textContent = model.apu.note + " 0% — закрыто, 100% — открыто.";
@@ -2612,7 +2663,8 @@ renderer.domElement.addEventListener("pointerup", (e) => {
   pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   raycaster.setFromCamera(pointer, camera);
   const hit = raycaster.intersectObjects(model.root.children, true).find((h) => h.object.visible && h.object.userData.partId && !inspectionGhost(h.object.userData.partId));
-  select(hit ? (hit.object.userData.partId as string) : null, hit?.object.userData.side ?? 0);
+  const tab = hit?.object.userData.hinge?.kind === "spoiler" ? SPOILERS_TAB : undefined;
+  select(hit ? (hit.object.userData.partId as string) : null, hit?.object.userData.side ?? 0, undefined, tab);
 });
 
 let hoverFrame = 0;
@@ -3016,15 +3068,16 @@ const launchView = reviewView === "cockpit" && launchParams.get("camera") === "p
 const launchZone = launchParams.get("zone");
 const reviewZone = launchZone === "all" || launchZone === "front" || launchZone === "mid" || launchZone === "aft" ? launchZone : undefined;
 const reviewPart = launchParams.get("part");
+const spoilerReview = reviewView === "spoilers" && hasGroundSpoilers(reviewPart);
 if (launchView) {
   openInteriorView(launchView, reviewZone);
 } else if (isLocalReview && (reviewPart === "engines" || reviewPart === "nacelles" || reviewPart === "pylons" || cabinPart(reviewPart) || mechanismFor(reviewPart))) {
   const extension = launchParams.get("extension");
-  const mechanism = mechanismFor(reviewPart);
+  const mechanism = spoilerReview ? "spoilers" : mechanismFor(reviewPart);
   if (mechanism && extension !== null && /^(?:100|[1-9]?\d)$/.test(extension)) {
     inspectionTravel[mechanism] = Number(extension) / 100;
   }
-  select(reviewPart === "pylons" ? "nacelles" : reviewPart);
+  select(reviewPart === "pylons" ? "nacelles" : reviewPart, 0, undefined, spoilerReview ? SPOILERS_TAB : undefined);
   if (cabinPart(reviewPart) && reviewZone) {
     $<HTMLSelectElement>("cabin-zone").value = reviewZone;
     renderLevers();

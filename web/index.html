@@ -151,6 +151,10 @@
             <p id="cabin-counts"></p><small id="cabin-layout-note" class="lever-hint"></small>
           </section>
           <div id="travel-panel" class="lever range" hidden>
+            <div id="spoiler-comparison" class="segmented wide" role="group" aria-label="Спойлеры при посадке" hidden>
+              <button type="button" data-spoiler-position="0" aria-pressed="false">До касания</button>
+              <button type="button" data-spoiler-position="100" aria-pressed="false">После касания</button>
+            </div>
             <div class="lever-top"><label id="travel-label" class="lever-label" for="travel-range">Выпуск</label><output id="travel-position" for="travel-range">100%</output></div>
             <input id="travel-range" type="range" min="0" max="100" step="1" value="100" aria-describedby="travel-hint" />
             <span id="travel-hint" class="lever-hint">Ход в 3D: 0% — убрано, 100% — выпущено.</span>
