@@ -24,6 +24,7 @@ import { boeing737StowAngle } from "./boeing737Gear.ts";
 import { mainLandingGear, noseLandingGear } from "./landingGear.ts";
 import { cockpitGlazing } from "./cockpit.ts";
 import { a320FlightDeck } from "./a320FlightDeck.ts";
+import { a320GroundSpoilers } from "./a320GroundSpoilers.ts";
 import { b737FlightDeck } from "./b737FlightDeck.ts";
 import { b757FlightDeck } from "./b757FlightDeck.ts";
 import { tu214FlightDeck } from "./tu214FlightDeck.ts";
@@ -211,6 +212,10 @@ function wingGeometry(def: AircraftDefinition, SH: ShapeSet) {
   // Доля открытой части консоли η одинакова на чертеже и в модели: кромки чертежа переносятся по η, хорды — по chordK,
   // смещение передней кромки — по отношению длин консолей.
   const spanK = exposed / (acTipZ - acSide);
+  const wingAcCoordinates = (x: number, z: number): readonly [number, number] => {
+    const le = acLe(z);
+    return [(sideZ + (z - acSide) * spanK) / semi, (x - le) / (acTe(z) - le)];
+  };
   const planform = (u: number) => {
     const z = u * semi;
     if (z <= sideZ) return { le: 0, chord: cSide };
@@ -252,7 +257,7 @@ function wingGeometry(def: AircraftDefinition, SH: ShapeSet) {
     planform: wingPlanform,
     ...extra,
   });
-  return { wingShape, semi, engZ, sideZ, wingPlanform, wingRoot, cTip, flapStart, wingWidth, mainX };
+  return { wingShape, semi, engZ, sideZ, wingPlanform, wingRoot, cTip, flapStart, wingWidth, mainX, wingAcCoordinates };
 }
 
 function flapTrackFairing(wing: SurfaceShape, u: number, flap: number, flapSlide: THREE.Vector3) {
@@ -411,7 +416,7 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
     heightM: def.fuselage.heightM,
   };
   const L = f.lengthM;
-  const { wingShape, semi, engZ, sideZ, wingPlanform, wingRoot, cTip, flapStart, wingWidth, mainX } = wingGeometry(def, SH);
+  const { wingShape, semi, engZ, sideZ, wingPlanform, wingRoot, cTip, flapStart, wingWidth, mainX, wingAcCoordinates } = wingGeometry(def, SH);
   // Обтекатель центроплана («брюхо» под крылом) — по контуру на виде сбоку AC: от 11,4 до 21,2 м,
   // низ на 2,22 м под осью; шире фюзеляжа у корня крыла.
   const fairing = new THREE.SphereGeometry(1, 112, 64);
@@ -470,19 +475,31 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
         uTipDevices, def.id === "b737-300" ? 3 : 4));
     }
   }
-  const boxPieces = (s: 1 | -1) => [
-    ...(edge737.get(s)?.fixed ?? []),
-    surfaceGeometry(wingShape(s, { chordFrom: SLAT, chordTo: FLAP, spanTo: flapStart }), 30, 32),
-    surfaceGeometry(wingShape(s, { chordFrom: SLAT, chordTo: FLAP, spanFrom: flapStart }), wingSeg(flapStart, 1)),
-    ...(hl.slats && fixedLE ? [surfaceGeometry(wingShape(s, { chordTo: SLAT, ...fixedLE }), wingSeg(fixedLE.spanFrom, fixedLE.spanTo), 8)] : []),
-    ...(hl.slats
-      ? [surfaceGeometry(wingShape(s, { chordTo: SLAT, spanTo: uSide }), 3, 8), surfaceGeometry(wingShape(s, { chordTo: SLAT, spanFrom: uTipDevices }), 2, 8)]
-      : []),
-    surfaceGeometry(wingShape(s, { chordFrom: FLAP, spanTo: flapStart }), 30, 24),
-    surfaceGeometry(wingShape(s, { chordFrom: AIL, spanFrom: uTipDevices }), 2, 8),
-    // Закрылки шире элеронов — перед элеронами остаётся полоса кессона.
-    ...(FLAP < AIL - 0.005 ? [surfaceGeometry(wingShape(s, { chordFrom: FLAP, chordTo: AIL, spanFrom: uFlapEnd, spanTo: uTipDevices }), 8, 4)] : []),
-  ].map((g) => sided(g, s));
+  const groundSpoilers = new Map<1 | -1, ReturnType<typeof a320GroundSpoilers>>();
+  if (def.id === A320CEO.id) for (const side of [1, -1] as const) {
+    groundSpoilers.set(side, a320GroundSpoilers(wingShape(side), wingAcCoordinates, FLAP));
+  }
+  const boxPieces = (s: 1 | -1) => {
+    const box = [
+      surfaceGeometry(wingShape(s, { chordFrom: SLAT, chordTo: FLAP, spanTo: flapStart }), 30, 32),
+      surfaceGeometry(wingShape(s, { chordFrom: SLAT, chordTo: FLAP, spanFrom: flapStart }), wingSeg(flapStart, 1)),
+    ];
+    const spoilers = groundSpoilers.get(s);
+    if (spoilers?.openings.length) for (const skin of box) cutBayOpenings(skin, spoilers.openings, false);
+    return [
+      ...(edge737.get(s)?.fixed ?? []),
+      ...box,
+      ...(hl.slats && fixedLE ? [surfaceGeometry(wingShape(s, { chordTo: SLAT, ...fixedLE }), wingSeg(fixedLE.spanFrom, fixedLE.spanTo), 8)] : []),
+      ...(hl.slats
+        ? [surfaceGeometry(wingShape(s, { chordTo: SLAT, spanTo: uSide }), 3, 8), surfaceGeometry(wingShape(s, { chordTo: SLAT, spanFrom: uTipDevices }), 2, 8)]
+        : []),
+      surfaceGeometry(wingShape(s, { chordFrom: FLAP, spanTo: flapStart }), 30, 24),
+      surfaceGeometry(wingShape(s, { chordFrom: AIL, spanFrom: uTipDevices }), 2, 8),
+      // Закрылки шире элеронов — перед элеронами остаётся полоса кессона.
+      ...(FLAP < AIL - 0.005 ? [surfaceGeometry(wingShape(s, { chordFrom: FLAP, chordTo: AIL, spanFrom: uFlapEnd, spanTo: uTipDevices }), 8, 4)] : []),
+      ...(spoilers?.recesses ?? []),
+    ].map((g) => sided(g, s));
+  };
   // Огни на законцовках и посадочные фары под корнем крыла.
   const tipLePt = surfacePoint(wingShape(1), 1, 0, true);
   const lights = wingtipLights(tipLePt, cTip).map(({ side, fit }) => {
@@ -538,6 +555,7 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
       wingSeg(u0, u1), 8), s, v3(-2.2, -0.3, 0), "slat", u0, u1, SLAT, 27, slatSlide)) : [])),
     ...flaps(s),
     moved(surfaceGeometry(wingShape(s, { chordFrom: AIL, spanFrom: uFlapEnd + 0.005, spanTo: uTipDevices }), 6, 8), s, v3(2.0, 0.3, 0)),
+    ...(groundSpoilers.get(s)?.panels ?? []),
   ];
   // Обтекатели кареток закрылков — «лодочки» под нижней поверхностью: начинаются под кессоном,
   // выходят за заднюю кромку примерно на четверть хорды; при выпуске хвостовая часть идёт вместе с закрылком.

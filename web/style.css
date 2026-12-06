@@ -282,7 +282,8 @@ body {
   padding: 7px 14px;
   cursor: pointer;
 }
-.segmented button[aria-checked="true"] {
+.segmented button[aria-checked="true"],
+#spoiler-comparison button[aria-pressed="true"] {
   background: var(--accent);
   color: var(--bg);
   font-weight: 600;
@@ -640,6 +641,13 @@ input[type="range"] {
 .segmented.wide button {
   flex: 1;
   padding: 7px 8px;
+}
+#spoiler-comparison button {
+  min-height: 44px;
+}
+.spoiler-review #phases,
+.drawer[data-content="spoilers"] .mobile-lever-effect {
+  display: none;
 }
 .lever-group {
   border: 0;
@@ -2410,6 +2418,7 @@ button.kpi-tile {
   .lever-grid .lever.range input[type="range"] { display: block; margin: -2px 0; }
   .lever.toggle input { width: 18px; height: 18px; margin: 0; }
   .mobile-lever-effect { display: block; margin-bottom: 8px; font-size: 12px; color: var(--ink-soft); }
+  .spoiler-review #viewport:has(#drawer[data-open="true"]) #metrics { display: none; }
   .mobile-sheet-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 10px; border-bottom: 1px solid var(--panel-edge); }
   .mobile-sheet-head h2 { margin: 0; font-size: 16px; }
   .mobile-sheet-head button { box-shadow: none; }
