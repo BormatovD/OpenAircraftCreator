@@ -1714,6 +1714,36 @@ table.tol small {
   max-width: calc(100% - 16px);
   padding: 4px;
 }
+#engine-flow-key {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 14px;
+  margin: 0;
+  padding: 5px 8px 3px;
+  border-top: 1px solid var(--panel-edge);
+  list-style: none;
+  color: var(--ink);
+  font-size: 12px;
+}
+#engine-flow-key li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#engine-flow-key li::before {
+  content: "";
+  width: 15px;
+  height: 3px;
+  border-radius: 2px;
+  background: #6fd3e8;
+}
+#engine-flow-key .core-flow::before {
+  background: linear-gradient(90deg, #7dbfff, #ffb447, #ff342c);
+}
+#engine-flow-key .mixed-flow::before {
+  background: #ebc690;
+}
 .kpi-strip {
   display: flex;
   align-items: stretch;

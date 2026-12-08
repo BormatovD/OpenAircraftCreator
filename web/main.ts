@@ -30,6 +30,8 @@ import { applyGearBracePose } from "./scene/landingGear.ts";
 import { applyGearBayPose, gearLegTravel } from "./scene/gearBay.ts";
 import { applyHighLiftHinge, type HighLiftHinge } from "./scene/highLiftHinge.ts";
 import { Environment, PHASES, type Phase } from "./scene/environment.ts";
+import { createEngineFlow } from "./scene/engineFlow.ts";
+import { engineExhaustMode, engineFlowPaths } from "./scene/engineFlowLayout.ts";
 import { NO_LIVERY, PLAIN_FIN, finLiveryTexture, liveriesFor, liveryById, selectedLiveryId } from "./scene/livery.ts";
 import { fuselageTexture, htailTexture, nacelleBandTexture, wingTexture } from "./scene/textures.ts";
 import { finishForTone, technicalRelief, TECHNICAL_RELIEF_SCALE_M } from "./scene/technicalFinish.ts";
@@ -443,6 +445,8 @@ function run(candidate?: ConfigurationResult, started = performance.now()): void
 
 // ——— Сцена ———
 const viewport = $("viewport");
+const engineFlowKey = $("engine-flow-key");
+const engineFlowMixedKey = $("engine-flow-mixed-key");
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: cardPreview, preserveDrawingBuffer: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 viewport.appendChild(renderer.domElement);
@@ -505,6 +509,7 @@ scene.add(cockpitFill);
 const env = new Environment(scene);
 env.setPhase(state.phase);
 let model: AircraftModel | null = null;
+let engineFlow: ReturnType<typeof createEngineFlow> | undefined;
 let geometryKey = "";
 let sceneEdges: THREE.LineBasicMaterial;
 const callouts = new Map<string, { el: HTMLDivElement; obj: CSS2DObject; line: THREE.Line; want?: boolean; priority?: number }>();
@@ -746,6 +751,9 @@ function buildScene(repaint = false): void {
     for (const { obj } of callouts.values()) obj.removeFromParent();
     callouts.clear();
     if (previous) {
+      engineFlow?.dispose();
+      engineFlow?.group.removeFromParent();
+      engineFlow = undefined;
       scene.remove(previous.root);
       disposeModel(previous, next);
     }
@@ -782,6 +790,7 @@ function buildScene(repaint = false): void {
   }
   updateCallouts(harnessChanged);
   renderTree();
+  if (rebuild && state.selected === "engines") applySelection();
   if (rebuild || (harnessChanged && state.selected === "electrical.harness")) requestCameraFrame();
   if (rebuild) {
     const built = model!;
@@ -824,10 +833,24 @@ function paintEdges(): void {
       if (o instanceof THREE.LineSegments && o.userData.isEdge) {
         const selected = on && (!spoilers || o.parent?.userData.hinge?.kind === "spoiler");
         o.material = selected ? selectEdgeMat : (o.userData.baseMat as THREE.Material);
-        o.visible = !glass && !closeDetail;
+        o.visible = !glass && !closeDetail && !engineBackdrop(part.id);
       }
     });
   }
+}
+
+function syncEngineFlow(): void {
+  if (!model || cardPreview) return;
+  const show = state.selected === "engines";
+  if (show && !engineFlow) {
+    const { layout, origin, duct } = model.engineFlow;
+    const paths = engineFlowPaths(layout);
+    engineFlow = createEngineFlow(paths, layout.fanRadiusM, { origin, geometry: duct });
+    model.root.add(engineFlow.group);
+    engineFlowMixedKey.hidden = !paths.some(path => path.kind === "mixed");
+  }
+  if (engineFlow) engineFlow.group.visible = show;
+  engineFlowKey.hidden = !show;
 }
 
 const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
@@ -858,6 +881,14 @@ function pose(phase: { gear: number; flaps: number } = env.current, groundDrop =
     const gearUp = retraction * (!inspecting && part.id === selPart ? 1 - ease(selK) : 1);
     const kp = part.id === selPart && !cabinInspection && !inspecting && !inspectingReverser && !inspectingMounts && !cockpit ? Math.max(k, ease(selK) * SELECTED_EXPLODE_FRACTION) : k;
     part.group.position.copy(part.explode).multiplyScalar(kp);
+    const flowGroup = engineFlow?.group;
+    const flowSide = part.id === "engines" && flowGroup?.visible ? selectedSide || 1 : 0;
+    if (flowGroup && flowSide) {
+      const { origin } = model.engineFlow;
+      flowGroup.scale.z = flowSide;
+      flowGroup.position.copy(part.group.position).add(origin);
+      flowGroup.position.z = part.group.position.z + flowSide * (origin.z + part.sideSpread * kp);
+    }
     for (const o of part.group.children) {
       if (!(o instanceof THREE.Mesh)) continue;
       const off = o.userData.offset as THREE.Vector3 | null;
@@ -878,6 +909,8 @@ function pose(phase: { gear: number; flaps: number } = env.current, groundDrop =
         const structural = isSuspensionHardware(o.geometry.userData.installationRole);
         o.visible = cut ? structural : !structural || k > .12;
       }
+      // Keep the inspected flow section assembled, with the opposite engine free to explode.
+      const offsetFraction = flowSide && o.userData.side === flowSide ? 0 : kp;
       const origin = o.geometry.userData.reverserOrigin as THREE.Vector3 | undefined;
       if (origin) applyReverserMotion(o, inspectingReverser ? state.reverserDeployment : 0, origin);
       else o.position.set(0, 0, 0);
@@ -886,9 +919,9 @@ function pose(phase: { gear: number; flaps: number } = env.current, groundDrop =
         o.quaternion.setFromAxisAngle(door.axis, door.angle * (inspecting === "apu" ? inspectionTravel.apu : 0));
         o.position.copy(door.pivot).applyQuaternion(o.quaternion).negate().add(door.pivot);
       }
-      o.position.x += (b?.x ?? 0) + (off?.x ?? o.geometry.userData.panelOffset ?? 0) * kp + (d?.x ?? 0) * flaps;
-      o.position.y += (b?.y ?? 0) + (off?.y ?? 0) * kp + (d?.y ?? 0) * flaps;
-      o.position.z += (b?.z ?? 0) + (o.userData.side ?? 0) * part.sideSpread * kp + (off?.z ?? 0) * kp;
+      o.position.x += (b?.x ?? 0) + (off?.x ?? o.geometry.userData.panelOffset ?? 0) * offsetFraction + (d?.x ?? 0) * flaps;
+      o.position.y += (b?.y ?? 0) + (off?.y ?? 0) * offsetFraction + (d?.y ?? 0) * flaps;
+      o.position.z += (b?.z ?? 0) + (o.userData.side ?? 0) * part.sideSpread * kp + (off?.z ?? 0) * offsetFraction;
       // Механизация: выдвижение и поворот вокруг шарнира. Взлёт (≈0,45) — закрылки ≈10–15°, предкрылки ≈18°;
       // посадка — 40° и 27°. Каретка выдвигается быстрее, чем растёт угол (так устроен Фаулер).
       const h = o.userData.hinge as HighLiftHinge | null;
@@ -1068,6 +1101,10 @@ function inspectingGearBay(): boolean {
     && (state.selected !== "gear.main" || $<HTMLInputElement>("expose-gear-bay").checked);
 }
 
+function engineBackdrop(id: string): boolean {
+  return state.selected === "engines" && id !== "engines";
+}
+
 function inspectionGhost(id: string): boolean {
   if (state.focus) return !state.focus.has(id);
   if (reviewingCockpit()) return id !== "instruments";
@@ -1095,7 +1132,7 @@ function applySelection(): void {
   const closeDetail = closeDetailView();
   document.documentElement.classList.toggle("spoiler-review", inspectingSpoilers());
   cockpitFill.visible = cockpitCutaway;
-  env.group.visible = !cardPreview && !inspectingCabin() && !inspectingSpoilers()
+  env.group.visible = !cardPreview && state.selected !== "engines" && !inspectingCabin() && !inspectingSpoilers()
     && (!cockpit || pilotView()) && !(state.drawerTab === TRAVEL_TAB && state.selected === "apu" && $<HTMLInputElement>("expose-apu").checked);
   const assembledFan = !focus && state.selected !== "engines" && state.explode < 0.12;
   for (const part of model.parts.values()) {
@@ -1103,8 +1140,12 @@ function applySelection(): void {
     const on = part.id === state.selected || !!focus?.has(part.id) || evolutionHighlights(part.id);
     const t = tint.get(part.id);
     const glass = inspectionGhost(part.id);
+    const backdrop = engineBackdrop(part.id);
     part.group.traverse((o) => {
       if (o instanceof THREE.Mesh && !o.userData.isEdge) {
+        if (part.id === "engines") {
+          o.visible = state.selected !== "engines" || o.userData.side === (selectedSide || 1);
+        }
         if (o.geometry.userData.gearWell) o.visible = !(inspectingBay && part.id === state.selected);
         const m = o.material as THREE.MeshStandardMaterial;
         const tone = o.userData.tone;
@@ -1116,12 +1157,13 @@ function applySelection(): void {
         }
         const base = m.userData.base as { opacity: number; transparent: boolean; depthWrite: boolean } | undefined;
         if (base) {
-          m.transparent = glass || base.transparent;
+          const faded = glass || backdrop;
+          m.transparent = faded || base.transparent;
           const ghostOpacity = cockpit && part.id === "fuselage" && isCockpitGlazing(tone) ? .28
             : closeDetail && part.id !== "fuselage" ? .008
             : cockpit || state.drawerTab === CABIN_TAB || state.selected === "apu" ? .025 : .09;
-          m.opacity = glass ? Math.min(base.opacity, ghostOpacity) : base.opacity;
-          m.depthWrite = glass ? false : base.depthWrite;
+          m.opacity = faded ? Math.min(base.opacity, backdrop ? .04 : ghostOpacity) : base.opacity;
+          m.depthWrite = !faded && base.depthWrite;
         }
         if (LIGHTS[tone]) {
           // The selection outline identifies the part; its lamp keeps its signalling colour.
@@ -1155,6 +1197,7 @@ function applySelection(): void {
   markLinkedLevers();
   for (const b of document.querySelectorAll<HTMLButtonElement>(".tree button")) b.setAttribute("aria-pressed", String(b.dataset.id === state.selected));
   if (state.drawerTab === ABOUT_TAB) renderDetail();
+  syncEngineFlow();
   applyExplode();
 }
 
@@ -1308,7 +1351,9 @@ function select(id: string | null, hitSide = 0, interior?: { view: InteriorView;
     const family = $("tree").querySelector<HTMLDetailsElement>(`details[data-family="${familyOf(state.selected)}"]`);
     if (family) family.open = true;
     const groups = linkedGroups(state.selected);
-    state.drawerOpen = !interior || (!mobileLayout.matches && view !== "pilot" && view !== "cockpit");
+    state.drawerOpen = mobileLayout.matches
+      ? !interior && state.selected !== "engines"
+      : view !== "pilot" && view !== "cockpit";
     state.drawerTab = preferredTab && groups.includes(preferredTab) ? preferredTab : groups[0] ?? ABOUT_TAB;
     if (inspectingSpoilers()) aimAtSpoilers();
     if (cabinPart(state.selected) || state.selected === "apu") {
@@ -1316,11 +1361,11 @@ function select(id: string | null, hitSide = 0, interior?: { view: InteriorView;
       aimInside();
     }
     if (reviewingCockpit() && !pilotView()) aimInside();
-    // Approach the main strut from behind the nacelle. Keep this initial
-    // inspection angle separate from framing so the user can orbit freely.
-    if (state.selected === "gear.main" || state.selected === "gear.nose") {
+    // Use a near side view for the airflow, with enough front angle to see the fan.
+    if (state.selected === "engines" || state.selected === "gear.main" || state.selected === "gear.nose") {
       const side = selectedSide || (camera.position.z < controls.target.z ? -1 : 1);
-      const direction = new THREE.Vector3(state.selected === "gear.main" ? .62 : -.42, state.selected === "gear.main" ? -.53 : .06, side).normalize();
+      const direction = (state.selected === "engines" ? new THREE.Vector3(-.25, .16, side)
+        : state.selected === "gear.main" ? new THREE.Vector3(.62, -.53, side) : new THREE.Vector3(-.42, .06, side)).normalize();
       const distance = camera.position.distanceTo(controls.target);
       camera.position.copy(controls.target).addScaledVector(direction, distance);
       camera.lookAt(controls.target);
@@ -1375,7 +1420,7 @@ function sceneFrameArea(): SceneFrameArea {
       if (intersects(r)) top = Math.max(top, r.bottom - rect.top + inset);
     }
   }
-  if (closeDetailView()) {
+  if (closeDetailView() || state.selected === "engines") {
     const actions = document.querySelector<HTMLElement>(".mobile-actions")?.getBoundingClientRect();
     if (actions && intersects(actions)) bottom = Math.max(bottom, rect.bottom - actions.top + inset);
   }
@@ -1411,8 +1456,12 @@ function frameCamera(): void {
   const subject = selected?.group ?? model.root;
   const spoilers = inspectingSpoilers() ? subject.children.filter(mesh =>
     mesh.userData.hinge?.kind === "spoiler" && (!selectedSide || mesh.userData.side === selectedSide)) : [];
-  const subjectPoints = () => spoilers.length
-    ? spoilers.flatMap(mesh => meshFramePoints(mesh)) : meshFramePoints(subject, selectedSide);
+  const subjectPoints = () => {
+    if (spoilers.length) return spoilers.flatMap(mesh => meshFramePoints(mesh));
+    const points = meshFramePoints(subject, selectedSide);
+    if (engineFlow?.group.visible) points.push(...meshFramePoints(engineFlow.group));
+    return points;
+  };
   let points = subjectPoints();
   // Центр вращения выбранного узла должен совпадать с его конечной позой.
   const previous = selK;
@@ -2078,6 +2127,7 @@ function renderMetrics(): void {
     </button>
     </div>
     ${cmp ? `<div class="kpi-compare">${AIRCRAFT_LABEL[scenario!.compareWith!]}: ${nf(cmp.fuelPerSeatPer100KmKg, 3)} кг/100 км, OEW ${fmtKg(cmp.oewKg)}</div>` : ""}`;
+  metrics.append(engineFlowKey);
   metrics.querySelector<HTMLElement>(".kpi-strip")!.scrollLeft = scrollLeft;
   // Невыполнимый рейс / ноль пассажиров: нельзя показывать NaN как реальный расход.
   if (!Number.isFinite(ev.fuelPerSeatPer100KmKg)) {
@@ -2413,7 +2463,7 @@ $("mobile-levers").addEventListener("click", () => {
   $("mobile-results-panel").hidden = true;
   $("mobile-settings-panel").hidden = true;
   closeMobileConstraints();
-  mobileAllLevers = opening && !closeDetailView();
+  mobileAllLevers = opening && state.selected !== "engines" && !closeDetailView();
   state.drawerOpen = opening;
   renderLevers();
   syncMobileActions();
@@ -2590,6 +2640,7 @@ function engineExplainer(): string {
   const arch = e.architecture;
   const lpt = lptStagesFor(B, e.cycle.gearbox, arch.lptStages);
   const style = nacelleStyleFor(e);
+  const exhaust = engineExhaustMode(style, arch.exhaust);
   const fleet = isFleetStyle(style) ? fleetPackages[style] : undefined;
   const combustor = arch.combustor ? COMBUSTORS[arch.combustor] : fleet && { label: fleet.combustorLabel, injectors: fleet.injectorCount };
   const bladeRows = (["hp", "ip", "lp"] as const).map(spool => {
@@ -2607,17 +2658,18 @@ function engineExplainer(): string {
     <h4>${e.name} · продольный разрез</h4>
     ${engineDiagram({
       ...arch,
+      exhaust,
       installation: isFleetStyle(style) ? style : undefined,
       coreRadius: rc,
       lptStages: lpt,
-      separateFlow: arch.exhaust ? arch.exhaust === "separateNozzles" : nacelleStyleFor(e) === "separateFlow",
+      separateFlow: exhaust === "separateNozzles",
     })}
     <div class="flow-split" aria-label="Деление потока">
       <span class="cold" style="flex:${bypassShare}">наружный контур ${nf(bypassShare * 100, 0)}%</span>
       <span class="hot" style="flex:${1 - bypassShare}">${nf((1 - bypassShare) * 100, 0)}%</span>
     </div>
     <p>Из каждых ${nf(1 + B, 1)} кг воздуха за вентилятором ${nf(B, 1)} кг идут в наружный контур и только 1 кг — в ядро, где горит топливо.
-    ${arch.exhaust === "annularMixer"
+    ${exhaust === "annularMixer"
       ? `У ${e.name} потоки соединяются перед общим соплом. Расчёт цикла оценивает скорости контуров по отдельности. Вентилятор сжимает воздух в ${nf(cy.fanPressureRatio, 2)} раза.`
       : `Работы ядра хватает, чтобы разогнать большой поток немного, а не маленький сильно: в крейсере (${nf(v0)} м/с) струя наружного контура ${nf(cy.bypassJetMs)} м/с,
     ядра — ${nf(cy.coreJetMs)} м/с; вентилятор сжимает воздух в ${nf(cy.fanPressureRatio, 2)} раза.`}</p>
@@ -2631,7 +2683,7 @@ function engineExplainer(): string {
       <p>Число рабочих лопаток дано по ходу газа. Под каждым рядом указаны сопловые лопатки. Профили и осевые зазоры показаны схематично.</p>
       <dl>${bladeRows}</dl></details>` : ""}
     <dl>
-      ${arch.exhaust ? `<dt>Выпускная система</dt><dd>${arch.exhaust === "annularMixer" ? "Смешение потоков и общее сопло" : "Переднее сопло вентилятора и заднее сопло ядра"}</dd>` : ""}
+      <dt>Выпускная система</dt><dd>${exhaust === "annularMixer" ? "Смешение потоков и общее сопло" : "Переднее сопло вентилятора и заднее сопло ядра"}</dd>
       ${combustor ? `<dt>Камера сгорания</dt><dd>${combustor.label}</dd>
       ${combustor.injectors ? `<dt>Топливные форсунки</dt><dd>${combustor.injectors} по окружности</dd>` : ""}` : ""}
       <dt>Двухконтурность</dt><dd>${nf(B, 1)}</dd>
@@ -3185,6 +3237,7 @@ if (cardPreview) {
     pose();
     animateLights(dt);
     if (model && !reduceMotion && state.spin) {
+      if (engineFlow?.group.visible) engineFlow.advance(dt);
       const eng = model.parts.get("engines");
       if (eng)
         for (const o of eng.group.children) {

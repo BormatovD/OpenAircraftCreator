@@ -109,7 +109,13 @@
       <details id="cockpit-view-controls" hidden>
         <summary>Виды самолёта</summary>
       </details>
-      <section id="metrics" class="kpi" aria-live="polite"></section>
+      <section id="metrics" class="kpi" aria-live="polite">
+        <ul id="engine-flow-key" aria-label="Цвета потоков воздуха в двигателе" hidden>
+          <li>Наружный контур</li>
+          <li class="core-flow">Внутренний контур</li>
+          <li id="engine-flow-mixed-key" class="mixed-flow" hidden>Общая струя</li>
+        </ul>
+      </section>
       <div class="mobile-actions" aria-label="Управление моделью">
         <button type="button" id="mobile-levers" aria-expanded="false" aria-controls="drawer">Рычаги</button>
         <button type="button" id="mobile-results" aria-expanded="false" aria-controls="mobile-results-panel">Результаты</button>
