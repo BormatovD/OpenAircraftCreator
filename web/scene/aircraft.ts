@@ -4,6 +4,7 @@
 
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import type { EngineFlowLayoutInput } from "./engineFlowLayout.ts";
 import { B757_PW2037, B757_RB211, b757NacelleFor } from "../../src/aircraft/b757.ts";
 import { TU214_PS90A } from "../../src/aircraft/tu214.ts";
 import { type ShapeSet, useShapes } from "./shapeSet.ts";
@@ -85,6 +86,7 @@ export interface AircraftModel {
   finXY: (u: number, v: number) => [number, number];
   cabin: PassengerCabinLayout;
   captainView?: CaptainView;
+  engineFlow: { layout: EngineFlowLayoutInput; origin: THREE.Vector3; duct: THREE.BufferGeometry[] };
   apu: { name: string; note: string; direction: THREE.Vector3 };
   parts: Map<string, Part>;
   groundY: number;
@@ -908,6 +910,10 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
       }
       seg.geometry.translate(nacX, axisY, side * engZ);
       const motion = seg.geometry.userData.reverserMotion;
+      if (side === 1 && (seg.id === "lip" || seg.id === "inlet" || seg.id === "fanCowl"
+        || (seg.id === "reverser" && (!motion || motion.role === "sleeve")))) {
+        seg.geometry.userData.flowDuct = true;
+      }
       if (motion && (motion.role === "sleeve" || motion.role === "blocker")) {
         seg.geometry.userData.reverserOrigin = reverserOrigin;
       }
@@ -937,6 +943,15 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
   const fanOffset = isFleetStyle(style) ? .14 * engineBareLength : pw2037 ? .10 * engineBareLength : .1;
   // EASA E.061 §III.4 measures the -535E4 from spinner nose to common nozzle.
   const spinnerX = rb211 ? shellLength - 5.0359 * lengthK : nacelleFanFace(style, lengthK) - fanOffset;
+  const engineFlow = {
+    layout: {
+      style, exhaust: e.architecture.exhaust, fanRadiusM: e.fanDiameterM / 2,
+      coreRadiusM: coreRadiusFor(e.fanDiameterM / 2, e.bypassRatio),
+      lengthM: engineBareLength, spinnerX, nacelleLengthM: shellLength, lengthK, radiusK,
+    },
+    origin: v3(nacX + spinnerX, axisY, engZ),
+    duct: nacelleParts.filter(g => g.userData.flowDuct),
+  };
   const pieces = engineCutaway({
     fanDiameterM: e.fanDiameterM,
     fanStyle: rb211 || pw2037 || isFleetStyle(style) ? style : undefined,
@@ -947,14 +962,15 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
     gearbox: e.cycle.gearbox,
   }, { spinnerX, lengthK, radiusK });
   for (const side of [1, -1] as const) {
-    const basePos = v3(nacX + spinnerX, axisY, side * engZ);
+    const basePos = engineFlow.origin.clone();
+    basePos.z *= side;
     for (const p of pieces) {
       const g = p.geometry.clone();
       g.userData = { ...p.geometry.userData, side, tone: p.tone, spin: p.spin, offset: p.offset, basePos };
       engineGeoms.push(g);
     }
     // Внешние кольца ядра, коллектор подачи и коробка приводов — неподвижные детали.
-    for (const accessory of engineAccessories(engineBareLength, coreRadiusFor(e.fanDiameterM / 2, e.bypassRatio), !e.architecture.combustor && !isFleetStyle(style))) {
+    for (const accessory of engineAccessories(engineBareLength, engineFlow.layout.coreRadiusM, !e.architecture.combustor && !isFleetStyle(style))) {
       accessory.userData = { side, tone: accessory.userData.tone, spin: null, offset: v3(0, 0, 0), basePos };
       engineGeoms.push(accessory);
     }
@@ -1282,7 +1298,7 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
     return true;
   }
   const model: AircraftModel = { root, parts, aircraftId: def.id, cabin: cabin.layout, captainView: flightDeck?.captainView,
-    apu: apuInfo, groundY, lengthM: L, wingLeX: wingRoot.x, finXY, updateHarness };
+    apu: apuInfo, engineFlow, groundY, lengthM: L, wingLeX: wingRoot.x, finXY, updateHarness };
   cabinGeometry.set(model, { key, geometry: cabin });
   return model;
 }
