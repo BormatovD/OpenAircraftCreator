@@ -3,6 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <!-- aircraft-metadata:start -->
     <link rel="canonical" href="https://aircraft-designer.app/" />
     <meta property="og:type" content="website" />
     <meta property="og:title" content="Aircraft Designer — интерактивный конструктор самолётов" />
@@ -10,6 +11,7 @@
     <meta property="og:url" content="https://aircraft-designer.app/" />
     <title>Aircraft Designer — конструктор и разбор самолётов</title>
     <meta name="description" content="Aircraft Designer — интерактивный инженерный конструктор самолётов. Геометрия, двигатели, массы, дальность и визуальный разбор агрегатов." />
+    <!-- aircraft-metadata:end -->
   </head>
   <body>
     <header class="bar">
@@ -57,21 +59,6 @@
         </div>
         <button class="theme-toggle" id="theme-toggle" aria-label="Переключить тему">Светлая тема</button>
       </div>
-      <nav class="aircraft-links" aria-label="Карточки самолётов">
-        <span aria-hidden="true">Карточки самолётов</span>
-        <ul role="list">
-          <li><a href="/ru/type/A320/">Airbus A320ceo</a></li>
-          <li><a href="/ru/type/A20N/">Airbus A320neo</a></li>
-          <li><a href="/ru/type/B738/">Boeing 737-800</a></li>
-          <li><a href="/ru/type/B38M/">Boeing 737 MAX 8</a></li>
-          <li><a href="/ru/type/T204/">Ту-214</a></li>
-          <li><a href="/ru/type/A319/">Airbus A319ceo</a></li>
-          <li><a href="/ru/type/A19N/">Airbus A319neo</a></li>
-          <li><a href="/ru/type/A321/">Airbus A321ceo</a></li>
-          <li><a href="/ru/type/A21N/">Airbus A321neo</a></li>
-          <li><a href="/ru/type/B752/">Boeing 757-200</a></li>
-        </ul>
-      </nav>
     </header>
 
     <div class="redesign-feedback">
@@ -203,6 +190,9 @@
 
     <aside class="panel right" aria-label="Показатели и вид самолёта">
       <div class="right-content">
+        <!-- aircraft-info:start -->
+        <details class="aircraft-passport aircraft-info" id="aircraft-details"></details>
+        <!-- aircraft-info:end -->
         <details class="aircraft-passport" id="aircraft-passport">
           <summary>Паспорт базового типа <span class="passport-name" aria-hidden="true"></span></summary>
           <div class="passport-caption">Паспорт типа · <a id="passport-source" target="_blank" rel="noopener noreferrer">FlightCost</a><span id="passport-status"></span></div>
@@ -303,6 +293,6 @@
       <form method="dialog"><button type="submit">Закрыть</button></form>
     </dialog>
 
-    <script type="module" src="./main.ts"></script>
+    <script type="module" src="/main.ts"></script>
   </body>
 </html>

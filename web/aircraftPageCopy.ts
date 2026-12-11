@@ -1,4 +1,14 @@
-export const AIRCRAFT_PAGE_COPY = {
+interface AircraftPageCopy {
+  name: string;
+  topic: string;
+  description: string;
+  intro: string;
+  example: string;
+  related?: string;
+  profileLabels?: Record<string, string>;
+}
+
+export const AIRCRAFT_PAGE_COPY: Partial<Record<string, AircraftPageCopy>> = {
   A320: {
     name: "Airbus A320ceo",
     topic: "3D-модель и механизация крыла",
@@ -27,7 +37,7 @@ export const AIRCRAFT_PAGE_COPY = {
     name: "Boeing 737 MAX 8",
     topic: "3D-модель с LEAP-1B и схемы салона",
     description: "Откройте 3D-модель Boeing 737 MAX 8 (737-8) с двигателями LEAP-1B. Посмотрите плановый салон на 178 мест и оценочную схему на 210 мест.",
-    intro: "Поверните 3D-модель Boeing 737 MAX 8 (737-8), чтобы рассмотреть гондолы двигателей LEAP-1B и законцовки крыла. На соседней карточке можно открыть Boeing 737-800 и сравнить форму этих узлов.",
+    intro: "Поверните 3D-модель Boeing 737 MAX 8 (737-8), чтобы рассмотреть гондолы двигателей LEAP-1B и законцовки крыла. Для сравнения формы этих узлов откройте модель Boeing 737-800.",
     example: "Откройте плановый одноклассный салон на 178 мест или оценочную компоновку повышенной плотности на 210 мест и сравните размещение кресел.",
     related: "B738",
   },

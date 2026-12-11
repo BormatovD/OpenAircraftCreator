@@ -7,6 +7,7 @@ import { pylonFor } from "./scene/pylonPackages.ts";
 import { AIRCRAFT, AIRCRAFT_CHOICES, AIRCRAFT_LABEL, typeOf } from "./aircraftCatalog.ts";
 import { FLIGHTCOST_TU214_V1 } from "./flightCostTu214V1.ts";
 import { bindAircraftPickers } from "./aircraftPickers.ts";
+import { aircraftTypeForPath, renderAircraftDetails } from "./aircraftDetails.ts";
 import { contextFor } from "../src/aircraft/contextFor.ts";
 import { type ConstraintResult } from "../src/constraints.ts";
 import { constraintsForPart, constraintTints, isReferenceConstraint } from "./constraintPresentation.ts";
@@ -67,11 +68,15 @@ const LIGHTS: Record<string, string> = {
 const COMPOSITE_PARTS: Record<string, string> = { compositeBox: "wing.box", compositeHighLift: "wing.highLift" };
 
 const launchParams = new URLSearchParams(window.location.search);
+const typePage = aircraftTypeForPath(window.location.pathname);
+const typePageTitle = document.title;
+if (typePage && !["ac", "aircraft", "model"].some(key => launchParams.has(key))) {
+  launchParams.set("ac", typePage);
+}
 const flightCostOrigin = import.meta.env.VITE_FLIGHTCOST_ORIGIN || FC_ORIGIN;
 const cardPreview = launchParams.get("view") === "aircraft-preview";
 if (cardPreview) document.documentElement.classList.add("aircraft-preview");
 const isFlightCostEmbed = launchParams.get("embed") === "flightcost" && window.parent !== window;
-if (isFlightCostEmbed) document.querySelector<HTMLElement>(".aircraft-links")!.hidden = true;
 const usesTu214V1 = (id: string) => isFlightCostEmbed && id === "tu214-ps90a";
 const definitionFor = (id: string) => usesTu214V1(id) ? FLIGHTCOST_TU214_V1 : AIRCRAFT[id];
 const aircraftLabel = (id: string) => usesTu214V1(id) && !(state.evolution && state.aircraftId === id)
@@ -1665,7 +1670,7 @@ function syncAircraftTitle(): void {
   const id = accepted?.aircraftId ?? state.aircraftId;
   const nameNow = AIRCRAFT[id].shortName ?? aircraftLabel(id);
   document.querySelector(".brand h1")!.textContent = `${nameNow} в разборе`;
-  document.title = `${nameNow} в разборе`;
+  document.title = typePage && presetFor(id)?.icao === typePage ? typePageTitle : `${nameNow} в разборе`;
 }
 
 function syncHeader(): void {
@@ -1675,6 +1680,13 @@ function syncHeader(): void {
   for (const o of document.querySelectorAll<HTMLButtonElement>("[data-mode]")) o.setAttribute("aria-checked", String(o.dataset.mode === state.mode));
   const select = $("cabin-layout") as HTMLSelectElement;
   const preset = presetFor(state.aircraftId);
+  const details = $<HTMLDetailsElement>("aircraft-details");
+  details.hidden = isFlightCostEmbed || !preset;
+  if (preset && !isFlightCostEmbed && details.dataset.aircraftType !== preset.icao) {
+    details.open = false;
+    details.innerHTML = renderAircraftDetails(preset.icao);
+    details.dataset.aircraftType = preset.icao;
+  }
   select.hidden = !preset;
   select.disabled = !!state.evolution;
   select.title = state.evolution ? "Компоновка зафиксирована для сравнения этапов" : "";
