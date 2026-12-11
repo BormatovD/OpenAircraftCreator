@@ -150,42 +150,12 @@ body {
 .bar {
   grid-area: bar;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
-  gap: 4px 12px;
+  gap: 12px;
   padding: 7px 14px;
   border-bottom: 1px solid var(--panel-edge);
-}
-.aircraft-links {
-  order: 4;
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  flex: 0 0 100%;
-  min-width: 0;
-  overflow-x: auto;
-  color: var(--ink-soft);
-  font-size: 13px;
-  white-space: nowrap;
-}
-.aircraft-links ul {
-  display: flex;
-  gap: 3px;
-  list-style: none;
-  margin: 0;
-  padding: 2px;
-}
-.aircraft-links a {
-  display: block;
-  padding: 4px 7px;
-  border-radius: 5px;
-  color: var(--ink);
-  text-underline-offset: 3px;
-}
-.aircraft-links a:hover,
-.aircraft-links a:focus-visible {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
 .brand {
   flex: 1 1 auto;
@@ -2342,6 +2312,21 @@ button.kpi-tile {
 }
 .aircraft-passport summary::marker { color: var(--accent); }
 .aircraft-passport .passport-name { color: var(--ink-soft); font-weight: 400; }
+.aircraft-info-body {
+  border-top: 1px solid var(--panel-edge);
+  padding: 0 11px 9px;
+}
+.aircraft-info-body h2,
+.aircraft-info-body h3 {
+  margin: 12px 0 4px;
+  font-size: inherit;
+}
+.aircraft-info-body p { margin: 8px 0; }
+.aircraft-info-body ul { margin: 4px 0 8px; padding-left: 18px; }
+.aircraft-info-body li + li { margin-top: 4px; }
+.aircraft-info-body a { color: var(--accent); }
+.aircraft-info-body li > a { display: inline-block; }
+.aircraft-info-body summary { padding: 6px 0; }
 .passport-caption {
   border-top: 1px solid var(--panel-edge);
   padding: 7px 10px;
@@ -2501,13 +2486,6 @@ body.method-mode .mobile-actions, body.method-mode .mobile-sheet { display: none
   body:not(.method-mode) .theme-toggle { display: none; }
   body:not(.method-mode) .model-picker { width: 44px; height: 44px; }
   body:not(.method-mode) .mobile-options { display: block; order: 3; min-height: 36px; color: var(--ink); background: transparent; border: 1px solid var(--panel-edge); border-radius: 6px; font: inherit; padding: 4px 8px; }
-  .aircraft-links > span { display: none; }
-  .aircraft-links ul {
-    display: grid;
-    grid-auto-flow: column;
-    grid-template-rows: repeat(2, auto);
-  }
-  .aircraft-links a { min-height: 32px; padding: 6px 8px; }
   body:not(.method-mode):not(.mobile-options-open) .scenario-bar { display: none; }
   body:not(.method-mode) { grid-template-rows: auto auto auto minmax(360px, calc(100svh - 105px)) auto auto; }
 }

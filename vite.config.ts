@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import { viteSingleFile } from "vite-plugin-singlefile";
+import { aircraftEditorPages } from "./scripts/aircraft-pages.ts";
 
 function modelRevision(): string {
   try {
@@ -17,7 +18,7 @@ function modelRevision(): string {
 
 // npm run dev   — живая разработка (web/), ядро импортируется из src/ напрямую.
 // npm run build сохраняет автономный dist/index.html. Сборка для сайта загружает
-// обработчик документов отдельным запросом при первом экспорте.
+// общий редактор с разных страниц, а обработчик документов — при первом экспорте.
 export default defineConfig(({ mode }) => ({
   root: "web",
   define: { __OAC_MODEL_REVISION__: JSON.stringify(modelRevision()) },
@@ -49,7 +50,7 @@ export default defineConfig(({ mode }) => ({
       output: { codeSplitting: false },
     },
   },
-  plugins: [viteSingleFile()],
+  plugins: [...(mode === "site" ? [] : [viteSingleFile()]), aircraftEditorPages()],
   build: {
     outDir: "../dist",
     emptyOutDir: true,
