@@ -71,6 +71,7 @@ const flightCostOrigin = import.meta.env.VITE_FLIGHTCOST_ORIGIN || FC_ORIGIN;
 const cardPreview = launchParams.get("view") === "aircraft-preview";
 if (cardPreview) document.documentElement.classList.add("aircraft-preview");
 const isFlightCostEmbed = launchParams.get("embed") === "flightcost" && window.parent !== window;
+if (isFlightCostEmbed) document.querySelector<HTMLElement>(".aircraft-links")!.hidden = true;
 const usesTu214V1 = (id: string) => isFlightCostEmbed && id === "tu214-ps90a";
 const definitionFor = (id: string) => usesTu214V1(id) ? FLIGHTCOST_TU214_V1 : AIRCRAFT[id];
 const aircraftLabel = (id: string) => usesTu214V1(id) && !(state.evolution && state.aircraftId === id)
