@@ -139,6 +139,14 @@ export function inspectFleet(model:AircraftModel,renderer:THREE.WebGLRenderer,sc
         if(view==="apu" && (data.apuDoor||data.apuHatch||data.apuLink))
           applyApuMotion(m,t,access?t:0);
         if(view==="engine" && data.reverserOrigin)applyReverserMotion(m,t,data.reverserOrigin);
+        if(view==="engine" && ps90){
+          if(detail.value==="mixer" && data.ps90Exhaust!=="mixer")m.visible=false;
+          if(detail.value==="nozzle" && !data.ps90Exhaust)m.visible=false;
+          if(detail.value==="mixing" && !["mixer","back"].includes(data.ps90Exhaust))m.visible=false;
+          if(detail.value==="reverse" || detail.value==="actuators"){
+            if(!data.ps90Reverser || (detail.value==="actuators" && data.reverserMotion?.role==="sleeve"))m.visible=false;
+          }
+        }
         if(stageView() && (data.ps90Stage!==detail.value ||
             (rotor.getAttribute("aria-pressed")==="true" && !data.spin)))m.visible=false;
         if(view==="engine" && ["core","fan","chamber"].includes(detail.value)){
@@ -212,6 +220,11 @@ export function inspectFleet(model:AircraftModel,renderer:THREE.WebGLRenderer,sc
       if(view==="engine"){
         if(detail.value==="installed")dir.set(-.23,-.27,1);
         else if(detail.value==="intake")dir.set(-1,.03,.085);
+        else if(detail.value==="mixer")dir.set(1,.17,.75);
+        else if(detail.value==="mixing")dir.set(.46,.13,1);
+        else if(detail.value==="nozzle")dir.set(1,.06,.24);
+        else if(detail.value==="reverse")dir.set(-.69,.16,1);
+        else if(detail.value==="actuators")dir.set(1.48,.21,1);
         else if(detail.value==="mount")dir.set(-.54,.46,1);
         else if(detail.value==="fan")dir.set(-1,.055,.29);
         else if(stageView())dir.set(detail.value==="hpc"?-.32:-.54,.12,1);
@@ -231,6 +244,7 @@ export function inspectFleet(model:AircraftModel,renderer:THREE.WebGLRenderer,sc
       const span=(v:THREE.Vector3)=>Math.abs(v.x)*size.x+Math.abs(v.y)*size.y+Math.abs(v.z)*size.z;
       extent=1.12*Math.max(span(up),span(across)/camera.aspect)+.19*span(dir.clone().normalize());
     }
+    if(view==="engine" && ps90 && ["mixer","mixing","nozzle","reverse","actuators"].includes(detail.value))extent*=.89;
     if(driveView())extent=Math.max(.56,extent*1.35);
     if(detail.value==="linkage")extent*=1.08;
     controls.maxDistance=Math.max(160,extent*4);
@@ -264,6 +278,9 @@ export function inspectFleet(model:AircraftModel,renderer:THREE.WebGLRenderer,sc
         add("lpc","КНД · 2 подпорные ступени");add("hpc","КВД · 13 ступеней");
         add("chamber","Камера сгорания");
         add("hpt","ТВД · 2 ступени");add("lpt","ТНД · 4 ступени");
+        add("mixer","Лепестковый смеситель");add("mixing","Камера смешения в разрезе");
+        add("nozzle","Реактивное сопло");add("reverse","Реверсивное устройство");
+        add("actuators","Реверс без обтекателя");
       }
     }
     if(view==="apu"){add("unit",model.apu.name);add("installed","Впуск и выхлоп");}
@@ -276,7 +293,7 @@ export function inspectFleet(model:AircraftModel,renderer:THREE.WebGLRenderer,sc
     rotor.setAttribute("aria-pressed","false");
     slider.value=fromUrl?params.get("extension")??"50":"50";
     label.querySelector("span")!.textContent=view==="engine"?"Реверс":view==="apu"?"Створки":view==="wing"?"Выпуск":"Ход";
-    label.hidden=view==="systems"||view==="exterior"||(view==="engine"&&(!reverse||!["installed","pod"].includes(detail.value)))||(view==="apu"&&(detail.value==="unit"||(!inlet&&!access)));
+    label.hidden=view==="systems"||view==="exterior"||(view==="engine"&&(!reverse||!["installed","pod","reverse","actuators"].includes(detail.value)))||(view==="apu"&&(detail.value==="unit"||(!inlet&&!access)));
     apply();frame();
   }
   for(const key of Object.keys(views) as View[]){

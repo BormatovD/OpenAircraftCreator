@@ -889,7 +889,7 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
         || (seg.id === "reverser" && (!motion || motion.role === "sleeve")))) {
         seg.geometry.userData.flowDuct = true;
       }
-      if (motion && (motion.role === "sleeve" || motion.role === "blocker")) {
+      if (motion && (motion.role === "sleeve" || motion.role === "blocker" || (ps90a && motion.slide[0] !== 0))) {
         seg.geometry.userData.reverserOrigin = reverserOrigin;
       }
       if (((ps90a || rb211 || style === "cfm56-7b") && seg.id === "nozzle") || seg.id === "lip") seg.geometry.userData.tone = "detailSteel";

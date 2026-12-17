@@ -36,9 +36,9 @@ function atStation(profile: Profile, x: number) {
 }
 
 export function cascadeReverser(style: string, outer: Profile, kx: number, kr: number,
-  options: { travel: number; doorDepth: number; doors?: number; banks?: number; topGap?: number; splitBanks?: boolean; splitBlockers?: boolean }): NacelleSegment[] {
+  options: { travel: number; doorDepth: number; hingeRadius?: number; doors?: number; banks?: number; topGap?: number; splitBanks?: boolean; splitBlockers?: boolean }): NacelleSegment[] {
   const { travel, doorDepth, topGap = .42, doors = 12, banks = 12, splitBanks = false, splitBlockers = false } = options;
-  const front = outer[0][0], hingeRadius = outer[0][1] - .09;
+  const front = outer[0][0], hingeRadius = options.hingeRadius ?? outer[0][1] - .09;
   const inner: [number, number][] = outer.map(([x, r]) => [x, r - .042]);
   const skin: Profile = [...outer, ...inner.reverse(), outer[0]];
   const skinResolution = style === "leap1a" ? 128 : 64;
@@ -78,7 +78,7 @@ export function cascadeReverser(style: string, outer: Profile, kx: number, kr: n
         // A tiny axial gap marks the two source-described linked leaves; it is
         // a rendering seam only and adds no separate motion or linkage claim.
         const seam = .008;
-        const join = front + doorDepth * .68;
+        const join = front + (aft-front) * .68;
         addLeaf(front, join - seam / 2, "large");
         addLeaf(join + seam / 2, aft, "small");
       } else addLeaf(front, aft, "large");
