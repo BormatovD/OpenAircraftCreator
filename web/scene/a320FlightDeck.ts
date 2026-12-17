@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { a320DeckLiner, a320DeckOverhead } from "./a320DeckLiner.ts";
+import { a320NeoPanel } from "./a320NeoPanel.ts";
 import { a320FlightDisplays } from "./a320FlightDisplays.ts";
 import { a320FlightDeckStations } from "./a320FlightDeckStations.ts";
 import { a320CenterPedestal } from "./a320CenterPedestal.ts";
@@ -62,7 +64,23 @@ function flightDeckWindows(fuselage: FuselageShape) {
   return { frames, liner };
 }
 
-export function a320FlightDeck(fuselage: FuselageShape): FlightDeck {
+export function a320FlightDeck(fuselage: FuselageShape, neo = false): FlightDeck {
+  if (neo) {
+    const { seats, sidesticks } = a320FlightDeckStations();
+    const { frames, liner, floor } = a320DeckLiner(fuselage);
+    return {
+      captainView: { eye: point(3.28, .665, .73), direction: point(-1, -.26, -.20) },
+      geometry: [
+        ...deckMeshes("panel", a320NeoPanel()),
+        ...deckMeshes("seats", seats),
+        ...deckMeshes("sidesticks", sidesticks),
+        ...deckMeshes("pedestal", a320CenterPedestal(true)),
+        ...deckMeshes("floor", floor),
+        ...deckMeshes("windowFrame", frames),
+        ...deckMeshes("liner", [...liner, ...a320DeckOverhead()]),
+      ],
+    };
+  }
   const { seats, sidesticks } = a320FlightDeckStations();
   const { frames, liner } = flightDeckWindows(fuselage);
   const frontFloor = fuselageHalfWidthAt(fuselage, 1.43, FLOOR_Y) - .095;

@@ -109,7 +109,10 @@
 
     <main id="viewport" aria-label="3D-модель самолёта">
       <details id="cockpit-view-controls" hidden>
-        <summary>Виды самолёта</summary>
+        <summary id="cockpit-view-title">Виды самолёта</summary>
+        <label id="console-zoom-label" hidden>Приближение
+          <input id="console-zoom" type="range" min="1" max="5" step=".05" value="1">
+        </label>
       </details>
       <section id="metrics" class="kpi" aria-live="polite">
         <ul id="engine-flow-key" aria-label="Цвета потоков воздуха в двигателе" hidden>
@@ -163,9 +166,21 @@
               <button type="button" data-spoiler-position="0" aria-pressed="false">До касания</button>
               <button type="button" data-spoiler-position="100" aria-pressed="false">После касания</button>
             </div>
+            <select class="select" id="airframe-door" aria-label="Дверь или аварийный выход" hidden>
+              <option value="1L">1L · передняя левая</option><option value="1R">1R · передняя правая</option>
+              <option value="4L">4L · задняя левая</option><option value="4R">4R · задняя правая</option>
+              <option value="FWD-L">Передний выход над левым крылом</option><option value="AFT-L">Задний выход над левым крылом</option>
+              <option value="FWD-R">Передний выход над правым крылом</option><option value="AFT-R">Задний выход над правым крылом</option>
+              <option value="FWD">Передняя грузовая дверь</option><option value="AFT">Задняя грузовая дверь</option>
+              <option value="BULK">Люк багажного отсека</option>
+            </select>
             <div class="lever-top"><label id="travel-label" class="lever-label" for="travel-range">Выпуск</label><output id="travel-position" for="travel-range">100%</output></div>
             <input id="travel-range" type="range" min="0" max="100" step="1" value="100" aria-describedby="travel-hint" />
             <span id="travel-hint" class="lever-hint">Ход в 3D: 0% — убрано, 100% — выпущено.</span>
+            <div id="apu-access-view" hidden>
+              <div class="lever-top"><label for="apu-access-range" class="lever-label">Двери отсека ВСУ</label><output id="apu-access-position" for="apu-access-range">0%</output></div>
+              <input id="apu-access-range" type="range" min="0" max="100" step="1" value="0" />
+            </div>
             <label id="apu-cutaway-view" hidden><input id="expose-apu" type="checkbox" checked /> Показать ВСУ сквозь обшивку</label>
             <label id="gear-bay-view" hidden><input id="expose-gear-bay" type="checkbox" /> Показать механизм сквозь обшивку</label>
           </div>
@@ -238,6 +253,14 @@
             <button type="button" data-interior-view="galley" aria-pressed="false">Кухня</button>
             <button type="button" data-interior-view="cockpit" aria-pressed="false">Кабина пилотов</button>
             <button type="button" data-interior-view="pilot" aria-pressed="false">Из кресла пилота</button>
+            <button type="button" data-interior-view="deck" aria-pressed="false" hidden>За пилотами</button>
+            <button type="button" data-interior-view="panel" aria-pressed="false" hidden>Приборная доска</button>
+            <button type="button" data-interior-view="fcu" aria-pressed="false" hidden>FCU и EFIS</button>
+            <button type="button" data-interior-view="overhead" aria-pressed="false" hidden>Верхний пульт</button>
+            <button type="button" data-interior-view="pedestal" aria-pressed="false" hidden>Центральный пульт</button>
+            <button type="button" data-interior-view="aisle" aria-pressed="false" hidden>В проходе</button>
+            <button type="button" data-interior-view="frontrow" aria-pressed="false" hidden>Передний ряд</button>
+            <button type="button" data-interior-view="passenger" aria-pressed="false" hidden>У иллюминатора</button>
           </div>
         </div>
         <label class="tool-label" for="explode">Разбор всего самолёта</label>

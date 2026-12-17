@@ -28,17 +28,14 @@ function trailingEdge(panel: Mesh, hinge: HighLiftHinge, side: number) {
   return edge;
 }
 
-test("A320ceo has five working ground spoilers on each upper wing", () => {
-  const ceo = buildAircraft(A320CEO);
-  const neo = buildAircraft(A320NEO);
-  const panels = spoilerPanels(ceo);
-  const recesses = spoilerRecesses(ceo);
+for (const variant of [A320CEO, A320NEO]) test(`${variant.id} has five working ground spoilers on each upper wing`, () => {
+  const aircraft = buildAircraft(variant);
+  const panels = spoilerPanels(aircraft);
+  const recesses = spoilerRecesses(aircraft);
   assert.equal(panels.length, 10);
-  assert.equal(spoilerPanels(neo).length, 0);
   assert.equal(recesses.length, panels.length);
   assert.ok(recesses.every(recess => !recess.userData.hinge), "recesses remain fixed in the wing box");
-  assert.equal(spoilerRecesses(neo).length, 0);
-  const wing = useShapes(A320CEO).wing;
+  const wing = useShapes(variant).wing;
   const rise = Math.tan(MathUtils.degToRad(wing.dihedralDeg));
   const centers = new Map<number, Vector3>();
   const stowed = new Quaternion();
@@ -78,7 +75,7 @@ test("A320ceo has five working ground spoilers on each upper wing", () => {
       }
     }
   }
-  for (const aircraft of [ceo, neo]) aircraft.root.traverse(object => {
+  aircraft.root.traverse(object => {
     if (object instanceof Mesh) object.geometry.dispose();
   });
 });

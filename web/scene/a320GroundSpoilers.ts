@@ -1,4 +1,5 @@
-import { BufferGeometry, Float32BufferAttribute, MathUtils, Vector3 } from "three";
+import { BufferGeometry, CylinderGeometry, Float32BufferAttribute, MathUtils, Quaternion, Vector3 } from "three";
+import type { SpoilerDrive } from "./a320SpoilerDrive.ts";
 import type { BayOpening } from "./gearOpenings.ts";
 import type { HighLiftHinge } from "./highLiftHinge.ts";
 import { surfacePoint, type SurfaceShape } from "./shapes.ts";
@@ -17,6 +18,99 @@ const stowedSkinOffset = .010;
 const panelThickness = .024;
 
 type PlanPoint = { x: number; z: number };
+type SpoilerPoint = (span: number, chord: number) => Vector3;
+type SpoilerFinish = "spoiler" | "rail" | "steel" | "seal" | "recess" | "bracket";
+
+const up = new Vector3(0, 1, 0);
+const neoThickness = (chord: number) => MathUtils.lerp(.042, .010, chord);
+
+function tube(a: Vector3, b: Vector3, radius: number, segments = 12) {
+  const axis = b.clone().sub(a);
+  const centre = a.clone().lerp(b, .5);
+  return new CylinderGeometry(radius, radius, axis.length(), segments)
+    .applyQuaternion(new Quaternion().setFromUnitVectors(up, axis.normalize()))
+    .translate(centre.x, centre.y, centre.z);
+}
+
+function neoSpoilerHardware(wing: SurfaceShape, panel: BufferGeometry, point: SpoilerPoint, hinge: HighLiftHinge) {
+  const side = wing.side ?? 1;
+  const parts: BufferGeometry[] = [];
+  const { axis, pivot } = hinge;
+  const aft = new Vector3(side * axis.z, 0, -side * axis.x).normalize();
+  const normal = axis.clone().cross(aft).multiplyScalar(side).normalize();
+  const depthAt = (p: Vector3) => {
+    const { y, midY } = skinAt(wing, p);
+    return y - midY;
+  };
+  function part(geometry: BufferGeometry, name: string, finish: SpoilerFinish, movesWithPanel = false) {
+    geometry.name = `${panel.name}-${name}`;
+    geometry.userData.side = side;
+    geometry.userData.wingFinish = finish;
+    if (movesWithPanel) geometry.userData.hinge = hinge;
+    parts.push(geometry);
+    return geometry;
+  }
+  function atAxis(reference: Vector3) {
+    return pivot.clone().addScaledVector(axis, reference.clone().sub(pivot).dot(axis));
+  }
+
+  // Compact fixed clevises, pins and moving lugs share the same hinge axis.
+  for (const [i, station] of [.18, .80].entries()) {
+    const pin = atAxis(point(station, 0));
+    const pinEnds = (width: number) => [pin.clone().addScaledVector(axis, -width), pin.clone().addScaledVector(axis, width)] as const;
+    part(tube(...pinEnds(.047), .010), `hinge-${i + 1}-pin`, "steel");
+    for (const [j, offset] of [-.030, .030].entries()) {
+      const knuckle = pin.clone().addScaledVector(axis, offset);
+      const foot = knuckle.clone().addScaledVector(aft, -.039).addScaledVector(normal, -.033);
+      part(tube(foot, knuckle, .015, 8), `hinge-${i + 1}-clevis-${j + 1}`, "bracket");
+    }
+    const panelFoot = point(station, .091).addScaledVector(up, stowedSkinOffset - neoThickness(.091) + .008);
+    part(tube(pin, panelFoot, .014, 8), `hinge-${i + 1}-panel-lug`, "bracket", true);
+  }
+
+  // The barrel bolts to the rear structure. The rod emerges at the fixed gland
+  // and follows the panel eye. The secant of the eye's arc defines the barrel
+  // centreline and keeps the small angular deviation inside the gland.
+  const centre = atAxis(point(.51, 0));
+  const depth = depthAt(centre);
+  const eye = centre.clone().addScaledVector(aft, .41 * depth).addScaledVector(normal, -.53 * depth);
+  const openEye = eye.clone().sub(pivot).applyAxisAngle(axis, hinge.angle).add(pivot);
+  const driveAxis = openEye.clone().sub(eye).normalize();
+  const gland = eye.clone().addScaledVector(driveAxis, -.34 * depth);
+  const barrelBase = gland.clone().addScaledVector(driveAxis, -.67 * depth);
+  const rodLength = gland.distanceTo(openEye) + .08 * depth;
+  const rodBase = eye.clone().addScaledVector(driveAxis, -rodLength);
+  const bodyRadius = .16 * depth;
+  part(tube(barrelBase, gland, bodyRadius), "actuator-barrel", "rail");
+  part(tube(gland.clone().addScaledVector(driveAxis, -.09 * depth), gland, .19 * depth), "actuator-gland", "bracket");
+  part(tube(barrelBase.clone().addScaledVector(aft, -.20 * depth), barrelBase, .21 * depth, 8), "actuator-mount", "bracket");
+  const rod = part(tube(rodBase, eye, .077 * depth), "actuator-rod", "steel");
+  rod.userData.spoilerDrive = { hinge, gland, eye } satisfies SpoilerDrive;
+  const panelFoot = point(.51, .12).addScaledVector(up, stowedSkinOffset - neoThickness(.12) + .006);
+  part(tube(eye, panelFoot, .13 * depth, 8), "actuator-panel-fitting", "bracket", true);
+  part(tube(eye.clone().addScaledVector(axis, -.19 * depth), eye.clone().addScaledVector(axis, .19 * depth), .109 * depth),
+    "actuator-eye-pin", "steel", true);
+
+  // The two inboard panels have a wear strip against the retracting flaps.
+  if (panel.userData.spoilerNumber <= 2) {
+    const positions: number[] = [];
+    function underside(span: number, chord: number) {
+      return point(span, chord).addScaledVector(up, stowedSkinOffset - neoThickness(chord) - .0015);
+    }
+    for (let i = 0; i < 12; i++) {
+      const a = underside(MathUtils.lerp(.018, .982, i / 12), .96);
+      const b = underside(MathUtils.lerp(.018, .982, (i + 1) / 12), .96);
+      const c = underside(MathUtils.lerp(.018, .982, (i + 1) / 12), 1);
+      const d = underside(MathUtils.lerp(.018, .982, i / 12), 1);
+      positions.push(...(side === 1 ? [...a, ...c, ...b, ...a, ...d, ...c] : [...a, ...b, ...c, ...a, ...c, ...d]));
+    }
+    const strip = new BufferGeometry();
+    strip.setAttribute("position", new Float32BufferAttribute(positions, 3));
+    strip.computeVertexNormals();
+    part(strip, "trailing-edge-wear-strip", "seal", true);
+  }
+  return parts;
+}
 
 /** Sample the A320 wing at a projected point, accounting for the lateral
  * displacement of the upper skin due to dihedral and airfoil thickness. */
@@ -38,7 +132,7 @@ function skinAt(wing: SurfaceShape, { x, z }: PlanPoint) {
   return { v, y: top.y, midY };
 }
 
-function spoilerRecess(wing: SurfaceShape, outline: PlanPoint[], fixedChord: number, panel: BufferGeometry) {
+function spoilerRecess(wing: SurfaceShape, outline: PlanPoint[], fixedChord: number, panel: BufferGeometry, neo: boolean) {
   const side = wing.side ?? 1;
   const polygon: PlanPoint[] = [];
   // The simplified flap occupies part of the AC outline. Leave its hinge
@@ -68,7 +162,7 @@ function spoilerRecess(wing: SurfaceShape, outline: PlanPoint[], fixedChord: num
     const { y, midY } = skinAt(wing, p);
     // Let the rim overlap the tessellated skin, with the floor safely within
     // the local wing profile. The depth is illustrative.
-    const depth = Math.min(.075, .7 * (y - midY));
+    const depth = neo ? Math.min(.165, 1.17 * (y - midY)) : Math.min(.075, .7 * (y - midY));
     return { top: new Vector3(p.x, y + .0015, p.z), floor: new Vector3(p.x, y - depth, p.z) };
   }
   const rim = stations.map(section);
@@ -92,6 +186,7 @@ function spoilerRecess(wing: SurfaceShape, outline: PlanPoint[], fixedChord: num
   geometry.userData.side = side;
   geometry.userData.spoilerRecess = panel.userData.spoilerNumber;
   geometry.userData.tone = "detailDark";
+  if (neo) geometry.userData.wingFinish = "recess";
 
   const opening: BayOpening = {
     polygon,
@@ -103,10 +198,11 @@ function spoilerRecess(wing: SurfaceShape, outline: PlanPoint[], fixedChord: num
 }
 
 export function a320GroundSpoilers(wing: SurfaceShape,
-  toSurface: (x: number, z: number) => readonly [u: number, v: number], fixedChord = .74): {
+  toSurface: (x: number, z: number) => readonly [u: number, v: number], fixedChord = .74, neo = false): {
     panels: BufferGeometry[];
     recesses: BufferGeometry[];
     openings: BayOpening[];
+    hardware: BufferGeometry[];
   } {
   const side = wing.side ?? 1;
   const spanSegments = 12;
@@ -114,7 +210,7 @@ export function a320GroundSpoilers(wing: SurfaceShape,
   const row = chordSegments + 1;
   const faceVertices = (spanSegments + 1) * row;
   const { lerp } = MathUtils;
-  const recesses: BufferGeometry[] = [], openings: BayOpening[] = [];
+  const recesses: BufferGeometry[] = [], openings: BayOpening[] = [], hardware: BufferGeometry[] = [];
 
   const panels = panelOutlines.map(([frontIn, frontOut, aftOut, aftIn], i) => {
     function panelUV(span: number, chord: number) {
@@ -125,14 +221,16 @@ export function a320GroundSpoilers(wing: SurfaceShape,
       return toSurface(x, z);
     }
 
-    const positions: number[] = [], uv: number[] = [], index: number[] = [];
+    const positions: number[] = [], uv: number[] = [], index: number[] = [], panelUVs: number[] = [];
     for (let face = 0; face < 2; face++) {
       for (let s = 0; s <= spanSegments; s++) {
         for (let c = 0; c <= chordSegments; c++) {
           const [u, v] = panelUV(s / spanSegments, c / chordSegments);
           const p = surfacePoint(wing, u, v, true);
-          positions.push(p.x, p.y + stowedSkinOffset - face * panelThickness, p.z);
+          const thickness = neo ? neoThickness(c / chordSegments) : panelThickness;
+          positions.push(p.x, p.y + stowedSkinOffset - face * thickness, p.z);
           uv.push(u, v);
+          if (neo) panelUVs.push(s / spanSegments, c / chordSegments);
         }
       }
     }
@@ -167,23 +265,31 @@ export function a320GroundSpoilers(wing: SurfaceShape,
 
     const pivot = surfacePoint(wing, ...panelUV(0, 0), true);
     const axis = surfacePoint(wing, ...panelUV(1, 0), true).sub(pivot).normalize();
+    if (neo) {
+      pivot.y -= .019;
+      geometry.userData.wingFinish = "spoiler";
+      geometry.setAttribute("panelUV", new Float32BufferAttribute(panelUVs, 2));
+    }
     const spoilerNumber = i + 1;
-    geometry.name = `a320-ground-spoiler-${spoilerNumber}-${side === 1 ? "right" : "left"}`;
+    geometry.name = `a320-ground-spoiler-${spoilerNumber}-${side === 1 ? "left" : "right"}`;
     geometry.userData.side = side;
     geometry.userData.spoilerNumber = spoilerNumber;
     // Airbus A319/A320/A321 Flight Deck and Systems Briefing for Pilots, §5.32.
-    geometry.userData.hinge = {
+    const hinge = {
       kind: "spoiler", pivot, axis, angle: side * MathUtils.degToRad(50), slide: new Vector3(),
     } satisfies HighLiftHinge;
+    geometry.userData.hinge = hinge;
 
+    const point: SpoilerPoint = (span, chord) => surfacePoint(wing, ...panelUV(span, chord), true);
+    if (neo) hardware.push(...neoSpoilerHardware(wing, geometry, point, hinge));
     const outline = ([ [.035, .035], [.965, .035], [.965, .965], [.035, .965] ] as const).map(([s, c]) =>
-      surfacePoint(wing, ...panelUV(s, c), true));
-    const recess = spoilerRecess(wing, outline, fixedChord, geometry);
+      point(s, c));
+    const recess = spoilerRecess(wing, outline, fixedChord, geometry, neo);
     if (recess) {
       recesses.push(recess.geometry);
       openings.push(recess.opening);
     }
     return geometry;
   });
-  return { panels, recesses, openings };
+  return { panels, recesses, openings, hardware };
 }

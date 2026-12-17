@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { AircraftDefinition } from "../../src/definition.ts";
+import { a320Apu } from "./a320Apu.ts";
 import { useShapes } from "./shapeSet.ts";
 import { type FuselageShape, fuselageHalfWidthAt, fuselageSection, tubeGeometry } from "./shapes.ts";
 
@@ -140,6 +141,7 @@ export function fleetApu(def: AircraftDefinition, f: FuselageShape = def.fuselag
   variant = fleetApuVariantFor(def)): FleetApuPackage | null {
   if (!variant) return null;
   const shape = useShapes(def), L = f.lengthM, airbus = variant.id === "131-9a", classic = variant.id === "85-129", b757 = variant.id === "331-200er", max = def.id === "b737-8", ng = def.id === "b737-800";
+  if (def.id==="a320neo" && airbus) return a320Apu(f,variant);
   const tag = `apu-${def.id}`;
   // Offsets are tied to the unchanged rear section, not a percentage of total length.
   const bodyX = L - (airbus ? 3.2 : b757 ? 3.5 : 3.9);

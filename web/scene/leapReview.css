@@ -1,0 +1,167 @@
+:is(#leap-review,#gear-review,#wing-review,#tail-review,#apu-review,#door-review) {
+  position: fixed; inset: 0; z-index: 9999; background: #dbe5ed; color: #152837;
+  font: 14px/1.35 "IBM Plex Sans", system-ui, sans-serif;
+}
+:is(#leap-review,#gear-review,#wing-review,#tail-review,#apu-review,#door-review) header, :is(#leap-review,#gear-review,#wing-review,#tail-review,#apu-review,#door-review) .leap-actions, :is(#leap-review,#gear-review,#wing-review,#tail-review,#apu-review,#door-review) nav, :is(#leap-review,#gear-review,#wing-review,#tail-review,#apu-review,#door-review) label {
+  display: flex; align-items: center; gap: 5px;
+}
+:is(#leap-review,#gear-review,#wing-review,#tail-review,#apu-review,#door-review) header {
+  position: static; height: auto; padding: 11px 20px; justify-content: space-between;
+  background: #fff; flex-wrap: wrap;
+}
+:is(#leap-review,#gear-review,#wing-review,#tail-review,#apu-review,#door-review) canvas { display: block; cursor: grab; touch-action: none }
+:is(#leap-review,#gear-review,#wing-review,#tail-review,#apu-review,#door-review) canvas:active { cursor: grabbing }
+:is(#leap-review,#gear-review,#wing-review,#tail-review,#apu-review,#door-review) strong { font-size: 16px; letter-spacing: -.3px }
+:is(#leap-review,#gear-review,#wing-review,#tail-review,#apu-review,#door-review) strong span { color: #637484; margin-left: .4em; font-weight: 500 }
+:is(#leap-review,#gear-review,#wing-review,#tail-review,#apu-review,#door-review) button, :is(#leap-review,#gear-review,#wing-review,#tail-review,#apu-review,#door-review) a {
+  font: inherit; color: inherit; border: 0; border-radius: 6px; box-shadow: none;
+  padding: 8px 13px; width: auto; min-height: 34px; background: #f0f3f6; cursor: pointer; white-space: nowrap;
+}
+:is(#leap-review,#gear-review,#wing-review,#tail-review,#apu-review,#door-review) a { color: #195276; background: transparent; text-decoration: none }
+:is(#leap-review,#gear-review,#wing-review,#tail-review,#apu-review,#door-review) button:hover { background: #e0edf5 }
+:is(#leap-review,#gear-review,#wing-review,#tail-review,#apu-review,#door-review) nav button[aria-pressed=true] { color: white; background: #135479 }
+:is(#leap-review,#gear-review,#wing-review,#tail-review,#apu-review,#door-review) .leap-actions {
+  position: absolute; bottom: max(14px,env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
+  padding: 5px; background: #fffffff2; border-radius: 10px; box-shadow: 0 3px 14px #14334b24;
+}
+:is(#leap-review,#gear-review,#wing-review,#tail-review,#apu-review,#door-review) .leap-actions button { background: transparent }
+:is(#leap-review,#gear-review,#wing-review,#tail-review,#apu-review,#door-review) .leap-actions button:hover { background: #e0edf5 }
+:is(#leap-review,#gear-review,#wing-review,#tail-review,#apu-review,#door-review) label { padding: 0 10px }
+:is(#leap-review,#gear-review,#wing-review,#tail-review,#apu-review,#door-review) output { min-width: 4ch; text-align: right }
+:is(#leap-review,#gear-review,#wing-review,#tail-review,#apu-review,#door-review) input { width: 130px; accent-color: #135479 }
+:is(#leap-review,#gear-review,#wing-review,#tail-review,#apu-review,#door-review) [hidden] { display: none }
+@media (max-width: 800px) {
+  :is(#leap-review,#gear-review,#wing-review,#tail-review,#apu-review,#door-review) { font-size: 12px }
+  :is(#leap-review,#gear-review,#wing-review,#tail-review,#apu-review,#door-review) header { padding: 6px 10px }
+  :is(#leap-review,#gear-review,#wing-review,#tail-review,#apu-review,#door-review) nav { order: 3; width: 100%; gap: 3px }
+  :is(#leap-review,#gear-review,#wing-review,#tail-review,#apu-review,#door-review) nav button { flex: 1; padding-inline: 3px }
+  :is(#leap-review,#gear-review,#wing-review,#tail-review,#apu-review,#door-review) button, :is(#leap-review,#gear-review,#wing-review,#tail-review,#apu-review,#door-review) a { padding: 7px }
+  :is(#leap-review,#gear-review,#wing-review,#tail-review,#apu-review,#door-review) .leap-actions { width: max-content; max-width: 98%; flex-wrap: wrap; justify-content: center }
+  :is(#leap-review,#gear-review,#wing-review,#tail-review,#apu-review,#door-review) label { min-height: 34px }
+}
+@media (max-width: 365px) {
+  :is(#leap-review,#gear-review,#wing-review,#tail-review,#apu-review,#door-review) nav { overflow-x: auto }
+  :is(#leap-review,#gear-review,#wing-review,#tail-review,#apu-review,#door-review) .leap-actions { gap: 0 }
+}
+#gear-review.main-review { display:grid; grid-template-rows:auto minmax(0,1fr); grid-template-columns:100% }
+#gear-review .main-tools { display:flex; gap:4px; position:absolute; grid-row:2; top:13px; left:14px }
+@media (min-width:801px) and (max-width:920px) {
+  #gear-review.main-review header { padding-inline:10px }
+  #gear-review.main-review nav button { padding-inline:7px }
+}
+#gear-review .main-tools button { background:#fffffff2; box-shadow:0 2px 6px #14334b20 }
+#gear-review .main-tools button:hover { background:#e4effa }
+#gear-review.main-review input { width:clamp(125px,25vw,278px) }
+@media (max-width:800px) {
+  #gear-review .main-tools { top:9px; left:8px }
+}
+@media (max-width:400px) {
+  #gear-review.main-review header { padding-inline:5px }
+  #gear-review.main-review nav { gap:2px }
+  #gear-review.main-review nav button:first-child { flex-grow:1.26 }
+  #gear-review.main-review nav button { padding-inline:1px }
+  #gear-review.main-review input { width:110px }
+}
+@media (max-width:350px) {
+  #gear-review.main-review nav { gap:1px; font-size:11px }
+}
+#gear-review .leap-actions [data-play] { min-width: 90px; color: white; background: #135479 }
+#gear-review input { width: clamp(113px, 22vw, 268px) }
+#gear-review output { font-variant-numeric: tabular-nums }
+@media (max-width: 540px) {
+  #gear-review .leap-actions { gap: 2px }
+  #gear-review label { padding: 0 3px }
+  #gear-review button[data-reset] { display: none }
+}
+#wing-review .wing-tools {
+  display:flex; position:absolute; top:70px; left:14px; gap:4px;
+}
+#wing-review .wing-tools button { background:#fffffff2; box-shadow:0 2px 6px #14334b20 }
+#wing-review .wing-tools button:hover { background:#e4effa }
+#wing-review .leap-actions {
+  width:max-content; max-width:98%; flex-direction:column; padding:7px 12px; gap:5px;
+}
+#wing-review .wing-stops, #wing-review .wing-travel { display:flex; align-items:center; gap:4px; width:100% }
+#wing-review .wing-stops button { flex:1; padding:5px 10px; min-height:29px; background:#edf2f6 }
+#wing-review .wing-stops button[aria-pressed=true], #wing-review button[data-play] { background:#135479; color:white }
+#wing-review button[data-play] { min-width:94px }
+#wing-review .wing-angles { color:#435968; font-variant-numeric:tabular-nums }
+#wing-review input { width:clamp(115px,23vw,300px) }
+#wing-review output { font-variant-numeric:tabular-nums }
+#wing-review label { flex:1; padding:0 3px; justify-content:space-between }
+@media (max-width: 800px) {
+  #wing-review .wing-tools { top:94px; left:8px; gap:3px }
+  #wing-review nav { overflow-x:auto }
+  #wing-review .wing-stops button { padding:5px 6px }
+  #wing-review .leap-actions { padding:6px; gap:3px; bottom:max(6px,env(safe-area-inset-bottom)) }
+  #wing-review button[data-play] { min-width:78px }
+  #wing-review nav button { padding-inline:4px }
+}
+@media (max-width: 425px) {
+  #wing-review [data-reset] { display:none }
+  #wing-review label span { display:none }
+  #wing-review input { width:clamp(130px,47vw,180px) }
+}
+@media (max-width: 350px) {
+  #wing-review header { padding-inline:5px }
+  #wing-review nav { gap:2px }
+  #wing-review nav button { padding-inline:2px }
+}
+@media (max-height: 480px) {
+  #wing-review .wing-angles { display:none }
+  #wing-review .leap-actions { flex-direction:row; width:auto }
+  #wing-review .wing-tools { top:88px }
+}
+
+:is(#tail-review,#apu-review,#door-review) { display:grid; grid-template-rows:auto minmax(0,1fr); grid-template-columns:100% }
+:is(#tail-review,#apu-review,#door-review) .tail-tools { position:absolute; grid-row:2; display:flex; gap:4px; top:12px; left:14px }
+:is(#tail-review,#apu-review,#door-review) .tail-tools button { background:#fffffff2; box-shadow:0 2px 6px #14334b20 }
+:is(#tail-review,#apu-review,#door-review) .tail-tools button:hover { background:#e4effa }
+:is(#tail-review,#apu-review,#door-review) .leap-actions {
+  flex-direction:column; width:min(440px,96%); padding:7px 10px; gap:6px; flex-wrap:nowrap;
+}
+:is(#tail-review,#apu-review,#door-review) .tail-row { display:flex; width:100%; align-items:center; justify-content:space-between; gap:8px }
+:is(#tail-review,#apu-review,#door-review) .tail-row select {
+  color:inherit; font:inherit; border:0; border-radius:5px; background:#edf2f6;
+  padding:4px 8px; min-height:30px; width:auto;
+}
+:is(#tail-review,#apu-review,#door-review) .tail-row output { font-variant-numeric:tabular-nums; color:#23445d; padding-right:4px }
+:is(#tail-review,#apu-review,#door-review) input { flex:1; min-width:40px }
+:is(#tail-review,#apu-review,#door-review) button[data-play] { background:#135479; color:white; min-width:90px }
+:is(#tail-review,#apu-review,#door-review) button[data-zero] { background:#edf2f6 }
+@media (max-width:1070px) {
+  :is(#tail-review,#apu-review,#door-review) header { padding:6px 10px }
+  :is(#tail-review,#apu-review,#door-review) nav { order:3; width:100%; gap:3px }
+  :is(#tail-review,#apu-review,#door-review) nav button { flex:1; padding-inline:3px }
+}
+@media (max-width:700px) {
+  :is(#tail-review,#apu-review,#door-review) .tail-tools { top:7px; left:7px }
+  :is(#tail-review,#apu-review,#door-review) nav { display:grid; grid-template-columns:repeat(4,1fr); overflow:visible }
+  :is(#tail-review,#apu-review,#door-review) nav button { min-height:28px; padding:4px 2px }
+  #tail-review nav button:last-child { grid-column:span 2 }
+  :is(#tail-review,#apu-review,#door-review) .tail-row select { padding:3px 4px }
+  :is(#tail-review,#apu-review,#door-review) button[data-play] { min-width:74px }
+}
+@media (max-width:440px) {
+  :is(#tail-review,#apu-review,#door-review) header { padding:4px 6px }
+  #tail-review nav { grid-template-columns:1fr .83fr 1.28fr 1.18fr }
+  :is(#tail-review,#apu-review,#door-review) .tail-tools button { padding:5px; min-height:31px }
+  :is(#tail-review,#apu-review,#door-review) .leap-actions { bottom:max(7px,env(safe-area-inset-bottom)); padding:5px 7px }
+  :is(#tail-review,#apu-review,#door-review) .tail-row { gap:3px }
+  :is(#tail-review,#apu-review,#door-review) .tail-row output { padding:0; font-size:11px }
+}
+@media (max-width:360px) {
+  :is(#tail-review,#apu-review,#door-review) nav, :is(#tail-review,#apu-review,#door-review) .tail-tools { font-size:11px }
+  :is(#tail-review,#apu-review,#door-review) .tail-row select { max-width:142px }
+}
+@media (max-height:490px) and (min-width:650px) {
+  :is(#tail-review,#apu-review,#door-review) .leap-actions { width:min(96%,740px); flex-direction:row; bottom:5px; padding:4px 6px }
+  :is(#tail-review,#apu-review,#door-review) .tail-row:first-child { width:46%; flex-shrink:0 }
+  :is(#tail-review,#apu-review,#door-review) .tail-tools { top:5px }
+}
+
+:is(#apu-review,#door-review) .tail-row label { padding:0 6px; min-height:22px; color:#23445d }
+@media (max-width:440px) {
+  :is(#apu-review,#door-review) nav { grid-template-columns:1.04fr .86fr 1.15fr .95fr }
+  :is(#apu-review,#door-review) nav button { font-size:11px }
+}

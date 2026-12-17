@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { neoSetting } from "./highLiftHinge.ts";
 import { applyReverserMotion } from "./reverser757.ts";
 import { nacaHalfThickness, type NacelleSegment, type SurfaceShape } from "./shapes.ts";
 
@@ -15,8 +16,12 @@ function trackUndersides(tracks:THREE.BufferGeometry[]) {
   for (const geometry of tracks) {
     const h = geometry.userData.hinge, pos = geometry.getAttribute("position"), index = geometry.getIndex()!;
     for (const f of [0,.25,.5,.75,1]) {
-      quaternion.setFromAxisAngle(h.axis,h.angle*f**1.6);
-      shift.copy(h.pivot).applyQuaternion(quaternion).negate().add(h.pivot).addScaledVector(h.slide,f**.6);
+      quaternion.identity();
+      shift.set(0,0,0);
+      if (h) {
+        quaternion.setFromAxisAngle(h.axis,h.angle*(h.neo ? neoSetting(f,3)/40 : f**1.6));
+        shift.copy(h.pivot).applyQuaternion(quaternion).negate().add(h.pivot).addScaledVector(h.slide,h.neo ? neoSetting(f,4) : f**.6);
+      }
       for (let t=0; t<index.count; t+=3) {
         for (let k=0; k<3; k++) points[k].fromBufferAttribute(pos,index.getX(t+k)).applyQuaternion(quaternion).add(shift);
         const [a,b,c] = points;

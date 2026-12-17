@@ -65,7 +65,8 @@ function seatTemplate(pieces: CabinSeatPiece[]): CabinSeatPiece[] {
 
 /** Coordinates are relative to the row's front and the floor. The lateral
  * coordinate is scaled by the measured space per seat when laying out a row. */
-export function cabinSeatTemplate(roomier: boolean): CabinSeatPiece[] {
+export function cabinSeatTemplate(roomier: boolean, neo = false): CabinSeatPiece[] {
+  if (neo) return neoSeat(roomier);
   const height = roomier ? .04 : 0;
   const cushion = upholstered("x", [
     [.046, .409, .018, .32], [.071, .414, .039, .426], [.125, .417, .046, .457],
@@ -103,6 +104,56 @@ export function cabinSeatTemplate(roomier: boolean): CabinSeatPiece[] {
     { geometry: pocket, tone: "detailDark" }, { geometry: belt, tone: "detailDark" },
     { geometry: buckle, tone: "detailSteel" },
   ]);
+}
+
+// The last axis is a fraction of the seat pitch across a bank. Keep the
+// folding table, belt and arm supports within the common 630 mm row envelope.
+function neoSeat(roomier: boolean) {
+  const d = roomier ? .038 : 0;
+  const pieces: CabinSeatPiece[] = [];
+  const add = (tone: DetailTone, geometry: THREE.BufferGeometry) => pieces.push({ tone, geometry });
+  const graphite = "detailDark", cloth = "detailSeatFabric", leather = "detailSeatAccent";
+  const alloy = "detailSteel", shell = "detailPanel";
+  const pad = (axis: "x" | "y", rings: ProfileRing[]) => upholstered(axis, rings, 16);
+  const back = (x: number, y: number, z: number, w: number, h: number, depth: number, tone: DetailTone, slope = -.124) =>
+    add(tone, moulding(depth, h, w, Math.min(.012, depth * .36, h * .38, w * .3)).rotateZ(slope).translate(x, y, z));
+  add(graphite, pad("x", [[.05, .375, .017, .365], [.10, .367, .026, .46], [.39, .359, .028, .46], [.499, .365, .023, .36]]));
+  add(cloth, pad("x", [[.042, .42, .015, .35], [.057, .42, .04, .428], [.12, .417, .049, .46],
+    [.24, .413, .048, .459], [.374, .406, .039, .45], [.463, .407, .031, .417]]));
+  add(cloth, pad("y", [[.414,.435,.032,.386], [.481,.449,.047,.438], [.58,.46,.057,.45],
+    [.68,.475,.049,.446], [.80,.49,.041,.448], [.926+d,.509,.047,.449],
+    [1.029+d,.526,.041,.428], [1.104+d,.537,.024,.346]]));
+  add(graphite, pad("y", [[.407,.467,.026,.356], [.49,.482,.029,.434], [.67,.507,.026,.457],
+    [.94+d,.539,.028,.455], [1.054+d,.555,.025,.423], [1.106+d,.562,.016,.368], [1.12+d,.562,.009,.29]]));
+  // Shallow lumbar insert, sculpted cheek pads and piping.
+  add(cloth, pad("y", [[.465,.418,.01,.234], [.557,.416,.024,.306], [.658,.43,.021,.304],
+    [.864+d,.468,.016,.295], [.917+d,.482,.014,.268]]));
+  for (const sign of [-1,1]) {
+    add(leather, upholstered("y", [[.473,.427,.012,.045], [.578,.44,.037,.075],
+      [.784,.469,.036,.08], [.95+d,.491,.036,.081], [1.046+d,.51,.022,.059]], 10).translate(0,0,.365*sign));
+    back(.456,.745,.29*sign,.011,.384,.011,leather,-.171);
+    // Satin hinges and the arms of the folded tray.
+    back(.544,.655,.372*sign,.034,.291,.018,alloy,-.145);
+    add(graphite, new THREE.CylinderGeometry(.017,.017,.024,10).rotateZ(Math.PI / 2).translate(.54,.55,.37*sign));
+  }
+  add(leather, pad("y", [[.909+d,.479,.015,.27], [.932+d,.477,.039,.334], [1.023+d,.491,.044,.367],
+    [1.109+d,.51,.035,.329], [1.132+d,.52,.016,.272]]));
+  // Rounded shroud and tray, recessed latch and magazine pocket.
+  back(.558,.824+d*.5,0,.824,.432+d,.042,shell);
+  back(.579,.79+d*.5,0,.734,.237,.024,graphite);
+  back(.587,.791+d*.5,0,.712,.224,.023,shell);
+  back(.584,.93+d*.5,0,.139,.058,.018,graphite);
+  back(.599,.921+d*.5,0,.055,.071,.016,alloy);
+  back(.536,.565,0,.68,.155,.026,cloth);
+  back(.549,.638,0,.698,.016,.017,graphite);
+  // Two loose straps and an offset buckle lying on the seat cushion.
+  for (const s of [-1,1]) {
+    const strap = new THREE.BoxGeometry(.046,.009,.397).rotateY(.33*s);
+    add(graphite, strap.translate(.331,.462,.197*s));
+  }
+  add(alloy, moulding(.058,.024,.119,.008).rotateY(.17).translate(.269,.472,.016));
+  add(graphite, new THREE.BoxGeometry(.025,.008,.072).translate(.264,.485,.018));
+  return seatTemplate(pieces);
 }
 
 export function cabinArmrest(): CabinSeatPiece[] {

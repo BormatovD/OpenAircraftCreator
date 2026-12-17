@@ -116,14 +116,14 @@ test("APU intake throats are open wall transitions joined to the duct inlet", ()
 });
 
 test("inlet clips remove exactly their UV aperture area without dropping coarse hull quads", () => {
-  for (const id of ["a320ceo", "b737-300", "b737-8", "b757-200-rb"]) {
+  for (const id of ["a320ceo", "a320neo", "b737-300", "b737-8", "b757-200-rb"]) {
     const def = AIRCRAFT[id], pack = fleetApu(def)!;
     useShapes(def);
     const hull = fuselageGeometry(def.fuselage), cut = cutFleetApuOpenings(hull, def.fuselage, pack.openings);
     const expected = pack.openings.reduce((sum, o) => sum + (o.x1 - o.x0) / def.fuselage.lengthM * (o.angle1 - o.angle0) / (2 * Math.PI), 0);
     assert.ok(Math.abs(uvArea(hull) - uvArea(cut) - expected) < 2e-8, `${id}: exact aperture area`);
     assert.ok(cut.index, `${id}: indexed hull preserved`);
-    assert.ok(cut.getAttribute("position").count < hull.getAttribute("position").count + 300, `${id}: only clipped boundary adds vertices`);
+    assert.ok(cut.getAttribute("position").count < hull.getAttribute("position").count + 300 * pack.openings.length, `${id}: only clipped boundary adds vertices`);
     assert.equal(cut.getAttribute("position").count, cut.getAttribute("uv").count);
     const p = cut.getAttribute("position"), n = cut.getAttribute("normal");
     for (let i = 0; i < p.count; i++) assert.ok(Number.isFinite(n.getX(i) + n.getY(i) + n.getZ(i)));

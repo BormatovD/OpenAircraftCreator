@@ -6,7 +6,7 @@
 import * as THREE from "three";
 import { S } from "./shapeSet.ts";
 import { type FuselageShape, fuselageHalfWidthAt, fuselageSection, cockpitHullFacets } from "./shapes.ts";
-import { facetWidth } from "./cockpitSurfaces.ts";
+import { facetWidth, type CockpitFacet } from "./cockpitSurfaces.ts";
 
 type P2 = [number, number];
 
@@ -89,6 +89,51 @@ function decal(
   return g;
 }
 
+// Build the Airbus surround in the actual pane plane. Insets measured in the
+// side elevation give very different pillar widths on the windshield and sides.
+// The small seal, corner radii and recess are visual estimates in metres.
+function airbusPane(panel: CockpitFacet, side: 1 | -1, front: boolean) {
+  const { a, b, c } = panel;
+  const normal = new THREE.Vector3(-a, -b, side).normalize();
+  const along = new THREE.Vector3(1, 0, side * a).normalize();
+  const up = normal.clone().cross(along);
+  const world = new THREE.Matrix4().makeBasis(along, up, normal).setPosition(0, 0, side * c);
+  const corners = panel.polygon.slice();
+  if (front) {
+    // Chamfer at the foot of the centre post in the front-view outline.
+    const [z, y] = S().cockpit.windscreen[4];
+    corners.splice(1, 0, [(z - b * y - c) / a, y]);
+  }
+  const points = corners.map(([x, y]): P2 => {
+    const v = new THREE.Vector3(x, y, side * (a * x + b * y));
+    return [along.dot(v), up.dot(v)];
+  });
+  const outline = (offset: number, radius: number) => {
+    const loop = inset(points, offset).map(p => new THREE.Vector2(...p));
+    const path = new THREE.Shape();
+    loop.forEach((v, i) => {
+      const towards = (q: THREE.Vector2) => v.clone().lerp(q, Math.min(.42, radius / v.distanceTo(q)));
+      const start = towards(loop[(i + loop.length - 1) % loop.length]);
+      const end = towards(loop[(i + 1) % loop.length]);
+      if (i === 0) path.moveTo(start.x, start.y);
+      else path.lineTo(start.x, start.y);
+      path.quadraticCurveTo(v.x, v.y, end.x, end.y);
+    });
+    path.closePath();
+    return path;
+  };
+  const aperture = outline(S().cockpit.glassInsetM!, .023);
+  const frame = outline(.012, .04);
+  frame.holes.push(aperture);
+  // Return the rim into the loft to close the gap at oblique viewing angles.
+  const rim = new THREE.ExtrudeGeometry(frame, { depth: .034, bevelEnabled: false, curveSegments: 5 })
+    .translate(0, 0, -.025).applyMatrix4(world);
+  const glass = new THREE.ShapeGeometry(aperture, 5).translate(0, 0, .005).applyMatrix4(world);
+  rim.userData.tone = "glassFrame";
+  glass.userData.tone = "glass";
+  return [rim, glass];
+}
+
 export function cockpitGlazing(f: FuselageShape): THREE.BufferGeometry[] {
   const cockpit = S().cockpit;
   const axis = (p: THREE.Vector3) => new THREE.Vector3(Math.max(p.x, 3), fuselageSection(f, Math.max(p.x, 3)).cy, 0);
@@ -109,7 +154,6 @@ export function cockpitGlazing(f: FuselageShape): THREE.BufferGeometry[] {
   const window = (poly: P2[], mapping: (a: number, b: number) => THREE.Vector3, glassInset = cockpit.glassInsetM ?? 0.065) => {
     if (ownCockpit) {
       // Обод плотно прилегает к форме обшивки; стекло внутри рамы чуть выше по нормали.
-      // A320/737 retain their existing glazing and material settings.
       const rim = decal(poly, mapping, axis, 0.006, 0.011);
       rim.userData.tone = "glassFrame";
       out.push(rim);
@@ -121,6 +165,10 @@ export function cockpitGlazing(f: FuselageShape): THREE.BufferGeometry[] {
   if (cockpit.planarGlazing) {
     for (const side of [1, -1] as const) {
       for (const [i, panel] of cockpitHullFacets(f).entries()) {
+        if (S().id === "a320") {
+          out.push(...airbusPane(panel, side, i === 0));
+          continue;
+        }
         window(panel.polygon, (x, y) => new THREE.Vector3(x, y, side * facetWidth(panel, x, y)),
           i === 0 ? 0.016 : cockpit.glassInsetM);
       }

@@ -2,17 +2,18 @@ import * as THREE from "three";
 import type { GearProfile } from "./gearBay.ts";
 
 type Side = -1 | 1;
+type PanelGrid = readonly [nx: number, nz: number, sharpReturn?: boolean];
 export type DoorDrive = "sequence" | "nose-link-front" | "nose-link-aft" | "nose-link-737" | "wing-link";
 export type DoorMotion = { axis: THREE.Vector3; angle: number; drive: DoorDrive };
 
 export type Surface = (x: number, absZ: number) => number;
-export type WingWellSkin = { roof: Surface; lower: Surface; trailingEdge: (absZ: number) => number };
+export type WingWellSkin = { roof: Surface; lower: Surface; trailingEdge: (absZ: number) => number; linerLimit?: (absZ: number) => number };
 export const DOOR_RIM_INSET = .024;
 // A rigid two-sided shell follows the closed skin, with a narrow return around its perimeter.
 // The shell has thickness; both the interior and the outside remain visible with back-face culling.
 export function panel(name: string, profile: GearProfile, side: Side,
   x0: number, x1: number, hingeZ: number, edgeZ: number, lower: Surface,
-  drive: DoorDrive, degrees: number, subdivisions?: readonly [number, number]) {
+  drive: DoorDrive, degrees: number, subdivisions?: PanelGrid) {
   const origin = new THREE.Vector3(x0, lower(x0, hingeZ), side * hingeZ);
   const axis = new THREE.Vector3(x1 - x0, lower(x1, hingeZ) - origin.y, 0).normalize();
   const g = panelShell(name, side, x0, x1, hingeZ, edgeZ, lower, subdivisions);
@@ -25,9 +26,9 @@ export function panel(name: string, profile: GearProfile, side: Side,
   return g;
 }
 export function panelShell(name: string, side: Side, x0: number, x1: number, z0: number, z1: number, lower: Surface,
-  subdivisions: readonly [number, number] = [6, 8]) {
+  subdivisions: PanelGrid = [6, 8]) {
   const pos: number[] = [], idx: number[] = [];
-  const [nx, nz] = subdivisions, span = (nx + 1) * (nz + 1), row = nz + 1;
+  const [nx, nz, sharpReturn] = subdivisions, span = (nx + 1) * (nz + 1), row = nz + 1;
   for (let face = 0; face < 2; face++) {
     for (let ix = 0; ix <= nx; ix++) {
       for (let iz = 0; iz <= nz; iz++) {
@@ -44,6 +45,9 @@ export function panelShell(name: string, side: Side, x0: number, x1: number, z0:
       quad(a + span, a + 1 + span, b + 1 + span, b + span);
     }
   }
+  // Keep the return out of the averaged skin normals. A shared vertex
+  // otherwise bends the highlight around the full perimeter of each door.
+  const rimStart = idx.length;
   for (let i = 0; i < nx; i++) {
     const a = i * row, b = a + row;
     quad(a, a + span, b + span, b);
@@ -53,6 +57,17 @@ export function panelShell(name: string, side: Side, x0: number, x1: number, z0:
     const a = nx * row + j;
     quad(j, j + 1, j + 1 + span, j + span);
     quad(a, a + span, a + 1 + span, a + 1);
+  }
+  if (sharpReturn) {
+    const rim = new Map<number, number>();
+    for (let i = rimStart; i < idx.length; i++) {
+      const j = idx[i];
+      if (!rim.has(j)) {
+        rim.set(j, pos.length / 3);
+        pos.push(pos[3*j], pos[3*j+1], pos[3*j+2]);
+      }
+      idx[i] = rim.get(j)!;
+    }
   }
   if (side * (z1 - z0) < 0) for (let i = 0; i < idx.length; i += 3) [idx[i + 1], idx[i + 2]] = [idx[i + 2], idx[i + 1]];
   const g = new THREE.BufferGeometry();

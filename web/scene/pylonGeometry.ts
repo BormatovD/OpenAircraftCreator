@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { NacelleSegment } from "./shapes.ts";
+import { leapPylon, type PylonWingSkin } from "./leapPylon.ts";
 
 type MountStation = readonly [x: number, caseRadius: number, spread: number];
 export interface PylonSpec {
@@ -133,7 +134,7 @@ function join(geoms: THREE.BufferGeometry[], role: string, tone: string, name = 
 
 export function installationGeometry(spec: PylonSpec, segments: NacelleSegment[], kx: number, kr: number,
   wing: (chord: number) => THREE.Vector3, existingFairing?: THREE.BufferGeometry,
-  wingUpper: (chord: number) => THREE.Vector3 = wing) {
+  wingUpper: (chord: number) => THREE.Vector3 = wing, wingAtOffset?: PylonWingSkin) {
   // Work in installed metres about the inlet centre, +X aft, +Y up.
   const skin = skinDatum(segments.find(s => s.id === "fanCowl")!.geometry);
   const le = wing(0), aft = wing(spec.aftWingFraction);
@@ -294,7 +295,9 @@ export function installationGeometry(spec: PylonSpec, segments: NacelleSegment[]
     crownMaterial.dispose();
     return geometry;
   }
-  const fairing = existingFairing ?? (spec.fairingProfile === "ps90a" ? ps90Loft() : loft());
+  const wingSkin: PylonWingSkin = wingAtOffset ?? ((chord, _z, upper) => (upper ? wingUpper : wing)(chord));
+  const fairing = existingFairing ?? (spec.fairingProfile === "ps90a" ? ps90Loft() :
+    spec.wingAttachment === "airbusNeo" ? leapPylon(segments, kx, kr, nose, halfWidth, wingSkin) : loft());
   // Recompute after changes in plan and translation into inlet coordinates.
   // Raycaster uses the bounding sphere as well as the vertex buffer.
   fairing.computeBoundingSphere();
@@ -514,7 +517,7 @@ function cowlFittings(fan: THREE.BufferGeometry, kx: number, kr: number, halfWid
   }
   if (tieBar !== undefined) {
     const ax = tieBar * kx;
-    hinges.push(rod(point(ax, -.20, -.018), point(ax, .20, -.018), .022 * kr));
+    hinges.push(rod(point(ax, -.20, -.025), point(ax, .20, -.025), .022 * kr));
   }
   if (hinges.length) parts.push(join(hinges, "doorHinge", "detailSteel"));
   const latches: THREE.BufferGeometry[] = [];

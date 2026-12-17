@@ -48,12 +48,15 @@ export function wellLiner(name: string, x0: number, x1: number, halfWidth: numbe
  * including the wing/body fillet and any curvature towards the rear jamb. */
 export function mainWellLiner(side: -1 | 1, x0: number, x1: number, outer: number, roof: Surface,
   lower: Surface, nx: number, nz: number, closedCentre: boolean, innerWidth = 0,
-  endWallStart: (x: number) => number = () => innerWidth) {
+  endWallStart: (x: number) => number = () => innerWidth, aftLimit?: (z:number)=>number) {
   const positions: number[] = [];
   type Point = [number, number, number];
   const quad = (a: Point, b: Point, c: Point, d: Point) => positions.push(...a, ...b, ...c, ...a, ...c, ...d);
-  const point = (x: number, z: number, top: boolean): Point => [x,
-    top ? roof(x, z) : Math.min(lower(x, z) + .025, roof(x, z) - .015), side * z];
+  const point = (station: number, z: number, top: boolean): Point => {
+    const end = aftLimit ? Math.min(x1,aftLimit(z)) : x1;
+    const x = end===x1 ? station : x0 + (station-x0)*(end-x0)/(x1-x0);
+    return [x,top ? roof(x,z) : Math.min(lower(x,z)+.025,roof(x,z)-.015),side*z];
+  };
   for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
     const a = THREE.MathUtils.lerp(x0, x1, i / nx), b = THREE.MathUtils.lerp(x0, x1, (i + 1) / nx);
     const c = THREE.MathUtils.lerp(innerWidth, outer, j / nz), d = THREE.MathUtils.lerp(innerWidth, outer, (j + 1) / nz);

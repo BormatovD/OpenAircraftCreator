@@ -50,6 +50,7 @@
   --cockpitRed: #c34640;
   --cockpitAmber: #e8ab57;
   --cockpitDisplay: #ffffff;
+  --cockpitLCD: #11191f;
   --cockpitGlass: #a7c7d8;
   --cockpitHeadliner: #707e90;
   --cockpitFloor: #374554;
@@ -2414,7 +2415,9 @@ button.kpi-tile {
   background: var(--panel);
 }
 #cockpit-view-controls[open] {
-  width: 280px;
+  width: 300px;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
 }
 #cockpit-view-controls summary {
   min-height: 44px;
@@ -2426,6 +2429,14 @@ button.kpi-tile {
   outline: 2px solid var(--accent);
   outline-offset: -3px;
 }
+#console-zoom-label:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px 10px;
+  font-size: 13px;
+}
+#console-zoom { flex: 1; min-width: 0; accent-color: var(--accent); }
 #cockpit-view-controls .interior-views {
   margin: 0 8px 8px;
 }

@@ -41,7 +41,9 @@ export function cabinOpenings(def: AircraftDefinition, side: 1 | -1 = -1): Featu
   }
   return openings.map((q) => {
     const x0 = modelX(def.fuselage.lengthM, q.x0);
-    return { ...q, x0, x1: x0 + q.x1 - q.x0 };
+    const placed = { ...q, x0, x1: x0 + q.x1 - q.x0 };
+    if (q.poly && x0 !== q.x0) placed.poly = q.poly.map(([x, y]) => [x + (x0 - q.x0), y]);
+    return placed;
   });
 }
 
@@ -52,6 +54,14 @@ export function cargoOpenings(def: AircraftDefinition): Feature[] {
     const x0 = ownX(def, b.x0);
     return { kind: "cargo", x0, x1: x0 + b.x1 - b.x0, y0: b.y0, y1: b.y1 };
   });
+  if(def.id==="a320neo"){
+    // AC 2-7-0. Keep forward and bulk holds relative to the nose and
+    // tail. The aft container door follows the wing on the centre barrel.
+    const delta=def.fuselage.lengthM-37.57;
+    const aft=Math.min(22.69+delta/2,26.29+delta-1.6);
+    return [[8.16,1.88,-1.89,-.59],[aft,1.88,-1.88,-.59],[26.29+delta,1,-1.57,-.75]]
+      .map(([x,width,y0,y1])=>({kind:"cargo",x0:x-width/2,x1:x+width/2,y0,y1}));
+  }
   return S().cargo.map(([x, width, y0, y1]) => {
     const x0 = modelX(def.fuselage.lengthM, x);
     return { kind: "cargo", x0, x1: x0 + width, y0, y1 };
@@ -95,4 +105,20 @@ export function cabinWindows(def: AircraftDefinition, side: 1 | -1 = -1): Featur
     if (!placed.length || w.x0 - placed.at(-1)!.x0 >= 0.8 * pitch) placed.push(w);
   }
   return placed;
+}
+
+/** The skin and the inner trim share the exact same pane stations. Overwing
+ * exit glazing is recorded separately from free cabin windows in AC 2-2-0. */
+export function cabinPanes(def: AircraftDefinition, side: 1 | -1): Feature[] {
+  const placed = cabinWindows(def, side);
+  if (def.id !== "a320ceo" && def.id !== "a320neo") return placed;
+  const features = featuresOnSide(side);
+  for (const exit of features.filter(q => q.kind === "exit")) {
+    const dx = modelX(def.fuselage.lengthM, exit.x0) - exit.x0;
+    for (const w of features) {
+      if (w.kind === "window" && w.x0 >= exit.x0 && w.x1 <= exit.x1 && w.y0 >= exit.y0 && w.y1 <= exit.y1)
+        placed.push({ ...w, x0: w.x0 + dx, x1: w.x1 + dx });
+    }
+  }
+  return placed.sort((a, b) => a.x0 - b.x0);
 }

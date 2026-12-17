@@ -248,6 +248,7 @@ export function airConditioningPacks(x:number): Piece[] {
 export function fuelDetails(
   wing: (side: 1|-1)=>SurfaceShape,
   xRoot:number,
+  fitPumps=false,
 ): Piece[] {
   const out:Piece[]=[];
   for(const sd of [-1,1] as const) {
@@ -270,6 +271,7 @@ export function fuelDetails(
         out.push(box(v(p.x+dx,p.y,p.z),v(.028,height,.05),"detailSteel",sd));
     }
     for(const u of [.22,.65]) {
+      const start = out.length;
       const p=mid(u,.34);
       const c=v(p.x,p.y-.05,p.z);
       out.push(cylinder(c.clone().add(v(-.2,0,0)),c.clone().add(v(.2,0,0)),.11,"detailFuel",sd));
@@ -278,6 +280,13 @@ export function fuelDetails(
       out.push(flangeX(c.x+.19,c.y,c.z,.145,"detailSteel",sd));
       out.push(box(v(c.x,c.y-.13,c.z),v(.33,.05,.19),"detailDark",sd));
       for (const dz of [-.08,.08]) out.push(bolt(v(c.x+.16,c.y-.13,c.z+dz),"detailSteel",sd));
+      // Fit the schematic unit inside the local wing section at the pump station.
+      if (fitPumps) {
+        const height=surfacePoint(sh,u,.34,true).y-surfacePoint(sh,u,.34,false).y;
+        const scale=Math.min(1,height/.435);
+        for (const part of out.slice(start))
+          part.translate(-c.x,-c.y,-c.z).scale(scale,scale,scale).translate(p.x,p.y,p.z);
+      }
     }
     const root=mid(.14,.36);
     out.push(pipe([root,v(xRoot+1.1,-1.0,sd*.9),v(xRoot+1.8,-1.35,sd*.35)],.046,"detailFuel",sd));

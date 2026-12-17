@@ -8,11 +8,13 @@ import { type AircraftDefinition } from "../../src/definition.ts";
 import { type Livery, stripeY } from "./livery.ts";
 import { canvasLettering, type DemonstratorLivery, type PaintPoint, type PaintSide } from "./liveryArtwork.ts";
 import { S } from "./shapeSet.ts";
-import { type FuselageShape, modelX, sectionV } from "./shapes.ts";
-import { cabinOpenings, cabinWindows, cargoOpenings } from "./features.ts";
+import { type FuselageShape, fuselageSection, modelX, sectionV } from "./shapes.ts";
+import { cabinOpenings, cabinPanes, cargoOpenings } from "./features.ts";
 
 const WINDOW = "#1b2733";
 const SEAM_DEFAULT = "rgba(20,30,40,0.6)";
+const SKIN_STEP_M = 0.05;
+const SIDE_EDGE_MARGIN_M = 0.06;
 const PANEL = "rgba(20,30,40,0.38)";
 
 function canvasTexture(cv: HTMLCanvasElement, anisotropy = 8): THREE.CanvasTexture {
@@ -24,11 +26,13 @@ function canvasTexture(cv: HTMLCanvasElement, anisotropy = 8): THREE.CanvasTextu
   return t;
 }
 
-export function fuselageTexture(def: AircraftDefinition, livery: Livery | null = null): THREE.CanvasTexture {
+export function fuselageTexture(def: AircraftDefinition, livery: Livery | null = null,
+  surface:"drawing"|"body"|"leaf"="drawing"): THREE.CanvasTexture {
   const W = 4096;
   const H = 1024;
   const f: FuselageShape = { lengthM: def.fuselage.lengthM, widthM: def.fuselage.widthM, heightM: def.fuselage.heightM };
   const L = f.lengthM;
+  const a320 = S().id === "a320";
   const tu214 = S().id === "tu214";
   const cv = document.createElement("canvas");
   cv.width = W;
@@ -66,6 +70,24 @@ export function fuselageTexture(def: AircraftDefinition, livery: Livery | null =
       }
     }
   };
+  const opening = (pts: readonly PaintPoint[], side: PaintSide, fill: string | null, stroke: string | null) => {
+    if (!a320) {
+      shape(pts, side, fill, stroke);
+      return;
+    }
+    const outline: PaintPoint[] = [];
+    for (const [i, [x, y]] of pts.entries()) {
+      const [nextX, nextY] = pts[(i + 1) % pts.length];
+      // Straight edges in the side elevation can curve in U/V on the taper.
+      const segments = Math.max(1, Math.ceil(Math.max(Math.abs(nextX - x), Math.abs(nextY - y)) / SKIN_STEP_M));
+      for (let j = 0; j < segments; j++) {
+        const t = j / segments;
+        outline.push([THREE.MathUtils.lerp(x, nextX, t), THREE.MathUtils.lerp(y, nextY, t)]);
+      }
+    }
+    shape(outline, side, fill, stroke, true, true);
+  };
+
   const roundRect = (x0: number, x1: number, y0: number, y1: number, side: 1 | -1, fill: string | null, stroke: string | null) => {
     const r = Math.min((x1 - x0) / 2, 0.08);
     const pts: [number, number][] = [];
@@ -80,7 +102,26 @@ export function fuselageTexture(def: AircraftDefinition, livery: Livery | null =
     corner(x0 + r, y1 - r, Math.PI / 2);
     corner(x0 + r, y0 + r, Math.PI);
     corner(x1 - r, y0 + r, (3 * Math.PI) / 2);
-    shape(pts, side, fill, stroke);
+    opening(pts, side, fill, stroke);
+  };
+
+  // Some approximate hatch locations extend below the A320 tail skin.
+  // Shift only as far as needed to fit the whole outline on the side.
+  const hatch = (x0: number, x1: number, y0: number, y1: number, side: PaintSide, stroke: string) => {
+    let dy = 0;
+    if (a320) {
+      let bottom = -Infinity;
+      let top = Infinity;
+      const segments = Math.max(1, Math.ceil((x1 - x0) / SKIN_STEP_M));
+      for (let i = 0; i <= segments; i++) {
+        const { cy, hh } = fuselageSection(f, THREE.MathUtils.lerp(x0, x1, i / segments));
+        bottom = Math.max(bottom, cy - hh + SIDE_EDGE_MARGIN_M);
+        top = Math.min(top, cy + hh - SIDE_EDGE_MARGIN_M);
+      }
+      if (top - bottom < y1 - y0) return;
+      dy = THREE.MathUtils.clamp(0, bottom - y0, top - y1);
+    }
+    roundRect(x0, x1, y0 + dy, y1 + dy, side, null, stroke);
   };
 
   const sides = (side?: PaintSide): readonly PaintSide[] => side === undefined ? [1, -1] : [side];
@@ -162,19 +203,49 @@ export function fuselageTexture(def: AircraftDefinition, livery: Livery | null =
     }
   }
 
+  // A moving door carries the livery, without the barrel seams or
+  // duplicate hatch outlines. Its +Z side crosses the UV seam at v=0.
+  if(surface==="leaf"){
+    const map=canvasTexture(cv);
+    map.wrapT=THREE.RepeatWrapping;
+    return map;
+  }
+  const separate=def.id==="a320neo"&&surface==="body";
   // Кольцевые стыки и продольные нахлёсты обшивки.
   g.strokeStyle = PANEL_LINE;
   g.lineWidth = 2;
-  for (let x = 2.1; x < L - 2; x += 2.1) {
+  // Skip the cockpit where a generic ring would run through the windscreen.
+  for (let x = a320 ? 4.2 : 2.1; x < L - 2; x += 2.1) {
     g.beginPath();
     g.moveTo(px(x), 0);
     g.lineTo(px(x), H);
     g.stroke();
   }
-  for (const side of [1, -1] as const)
-    for (const y of [1.55, 0.05, -1.25]) shape([[0.8, y], [L - 1.0, y]], side, null, PANEL_LINE, false);
-  // Грузовые люки правого борта — по собственному набору типа.
-  for (const d of cargoOpenings(def)) roundRect(d.x0, d.x1, d.y0, d.y1, tu214 ? -1 : 1, null, SEAM);
+  for (const y of [1.55, 0.05, -1.25]) {
+    const start = 0.8;
+    const end = L - 1.0;
+    if (!a320) {
+      for (const side of [1, -1] as const) shape([[start, y], [end, y]], side, null, PANEL_LINE, false);
+      continue;
+    }
+    let segment: PaintPoint[] = [];
+    const drawSegment = () => {
+      if (segment.length >= 2)
+        for (const side of [1, -1] as const) shape(segment, side, null, PANEL_LINE, false, true);
+      segment = [];
+    };
+    const steps = Math.ceil((end - start) / SKIN_STEP_M);
+    for (let i = 0; i <= steps; i++) {
+      const x = THREE.MathUtils.lerp(start, end, i / steps);
+      const { cy, hh } = fuselageSection(f, x);
+      // A height outside the side skin would clamp to the crown or keel.
+      if (Math.abs(y - cy) < hh - SIDE_EDGE_MARGIN_M) segment.push([x, y]);
+      else drawSegment();
+    }
+    drawSegment();
+  }
+  // Для A320 — правый борт по Airbus AC 2-7-0, рис. 003-A01.
+  if(!separate) for (const d of cargoOpenings(def)) hatch(d.x0, d.x1, d.y0, d.y1, a320 || tu214 ? -1 : 1, SEAM);
   // Лючки обслуживания: кислород и наземное питание слева у носа, вода и дренаж сзади.
   for (const [x0, w, y0, y1, sd] of [
     [3.6, 0.35, -1.3, -1.0, -1],
@@ -182,7 +253,7 @@ export function fuselageTexture(def: AircraftDefinition, livery: Livery | null =
     [L - 9.5, 0.35, -1.6, -1.35, 1],
     [L - 9.0, 0.35, -1.6, -1.35, -1],
   ] as [number, number, number, number, 1 | -1][])
-    roundRect(x0, x0 + w, y0, y1, sd, null, "rgba(20,30,40,0.4)");
+    hatch(x0, x0 + w, y0, y1, sd, "rgba(20,30,40,0.4)");
   // Копоть у выхлопа ВСУ на кончике хвоста.
   const soot = g.createLinearGradient(px(L - 1.6), 0, px(L), 0);
   soot.addColorStop(0, "rgba(40,40,40,0)");
@@ -193,11 +264,16 @@ export function fuselageTexture(def: AircraftDefinition, livery: Livery | null =
   for (const side of [1, -1] as const) {
     // With x aft and y up, the port side seen with the nose pointing left is +z.
     const cabinSide = tu214 ? (side === 1 ? -1 : 1) : side;
-    const placed = cabinWindows(def, cabinSide);
+    const placed = cabinPanes(def, cabinSide);
     const openings = cabinOpenings(def, cabinSide);
-    for (const w of placed) roundRect(w.x0, w.x1, w.y0, w.y1, side, WINDOW, null);
+    for (const w of placed) {
+      if(separate && openings.some(d=>w.x0>=d.x0 && w.x1<=d.x1)) continue;
+      roundRect(w.x0, w.x1, w.y0, w.y1, side, WINDOW, null);
+    }
+    if(separate) continue;
     for (const d of openings) {
-      roundRect(d.x0, d.x1, d.y0, d.y1, side, null, SEAM);
+      if (a320 && d.poly?.length) opening(d.poly.map(([x, y]) => [x, y]), side, null, SEAM);
+      else roundRect(d.x0, d.x1, d.y0, d.y1, side, null, SEAM);
       if (tu214) {
         const cx = (d.x0 + d.x1) / 2;
         roundRect(cx - 0.10, cx + 0.10, 0.43, 0.64, side, WINDOW, null);
