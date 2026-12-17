@@ -39,7 +39,7 @@ test("Ту-214: шесть стёкол и шесть отдельных рам 
   model.root.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
 });
 
-test("ПС-90А: обе установленные гондолы повторяют боковой и верхний виды Ту-204-200", () => {
+test("ПС-90А: обе установленные гондолы сохраняют план Ту-204-200 и высоту по фронтальному фото Ту-214", () => {
   const near = (a: number, b: number, tolerance: number) => assert.ok(Math.abs(a - b) < tolerance, `${a} vs ${b}`);
   for (const def of [TU214_PS90A, TU214_FACTORY]) {
     const model = buildAircraft(def);
@@ -53,7 +53,7 @@ test("ПС-90А: обе установленные гондолы повторя
       near(shell.min.x, 14.25, 0.05);
       near(shell.max.x, 20.40, 0.05);
       near(inlet.getCenter(new THREE.Vector3()).z, side * 6.52, 0.05);
-      near(inlet.getCenter(new THREE.Vector3()).y, -2.84, 0.05);
+      near(inlet.getCenter(new THREE.Vector3()).y, -2.34, 0.05);
       near(shell.max.z - shell.min.z, 2.36, 0.05);
       near(nozzle.max.z - nozzle.min.z, 1.20, 0.06);
       const engine = model.parts.get("engines")!.group.children.filter(o => o.userData.side === side);

@@ -120,6 +120,16 @@ export function avionicsRack(x: number): Piece[] {
       const z=sd*(.17+col*.22);
       const unitX=x+.45+(col%2)*.22;
       out.push(housing(v(unitX,-.78,z),v(.45,.40,.18),"detailPanel"));
+      // Seat the removable unit on the shelf and return the rear loom
+      // to the cable tray. Connector positions are illustrative.
+      for(const dz of [-.067,.067]){
+        out.push(box(v(unitX,-1.03,z+dz),v(.53,.105,.017),"detailSteel"));
+        out.push(box(v(unitX,-.985,z+dz),v(.53,.015,.04),"detailDark"));
+      }
+      out.push(pipe([v(unitX+.22,-.79,z),v(unitX+.31,-.79,z),
+        v(x+1.15,-.93+.09*col,z),v(x+1.33,-.94+.10*col,sd*.61)],.014,"detailElectrical"));
+      for(const dx of [.22,.252])out.push(cylinder(v(unitX+dx,-.79,z),
+        v(unitX+dx+.022,-.79,z),.028,"detailSteel",0,8));
       // Блоки охлаждения (щели) и ручки съёмной аппаратуры.
       for (let i=0;i<4;i++)
         out.push(box(v(unitX-.14+i*.075,-.67,z+sd*.095),v(.035,.022,.012),"detailDark"));
@@ -166,6 +176,12 @@ export function electricalBay(x:number): Piece[] {
     for(let j=0;j<4;j++)
       out.push(box(v(x+.38+j*.19,-.986,z+.124),v(.12,.035,.018),"detailDark"));
     out.push(pipe([v(x+.16,-1.24,z),v(x+.07,-1.39,z),v(x+.16,-1.56,z+.12)],.018,"detailElectrical"));
+    // Terminate the feeder on the outer face instead of burying it in the cabinet.
+    for(const dy of [-1.25,-1.52]){
+      out.push(cylinder(v(x-.045,dy,z),v(x+.02,dy,z),.048,"detailSteel",0,8));
+      out.push(ringX(x-.04,dy,z,.038,.007,"detailDark"));
+    }
+    out.push(pipe([v(x-.04,-1.25,z),v(x-.14,-1.30,z),v(x-.14,-1.48,z),v(x-.04,-1.52,z)],.018,"detailElectrical"));
     // Контакторы и сборные шины с изоляторами.
     for (const dx of [.33,.55,.77,.99]) {
       out.push(cylinder(v(x+dx,-1.0,z-.095),v(x+dx,-.89,z-.095),.028,"detailElectrical"));
@@ -192,6 +208,17 @@ export function hydraulicBay(x:number): Piece[] {
     for(const dx of [.2,.50,.74]) out.push(ringX(x+dx,-1.36,z,.17,.024,"detailSteel"));
     out.push(sphere(v(x+1.08,-1.29,z),v(.19,.27,.19),"detailHydraulic"));
     out.push(box(v(x+1.07,-1.58,z),v(.38,.08,.31),"detailDark"));
+    // Accumulator saddle, retaining strap and the end cover tie bolts.
+    for(const dz of [-.15,.15]){
+      out.push(housing(v(x+1.08,-1.435,z+dz),v(.105,.22,.038),"detailSteel"));
+      out.push(bolt(v(x+1.08,-1.50,z+dz+sd*.021),"detailDark"));
+    }
+    const band=new THREE.CylinderGeometry(.194,.194,.036,36,1,true);
+    out.push(tagged(band.translate(x+1.08,-1.29,z),"detailSteel"));
+    for(let i=0;i<8;i++){
+      const a=i*Math.PI/4,dy=.18*Math.sin(a),dz=.18*Math.cos(a);
+      out.push(cylinder(v(x+.155,-1.36+dy,z+dz),v(x+.22,-1.36+dy,z+dz),.011,"detailDark",0,6));
+    }
     // Газовый аккумулятор: металлическая горловина и сервисный штуцер.
     out.push(cylinder(v(x+1.08,-1.02,z),v(x+1.08,-.91,z),.048,"detailSteel"));
     out.push(cylinder(v(x+1.08,-.91,z),v(x+1.08,-.85,z),.021,"detailDark"));
@@ -225,6 +252,14 @@ export function airConditioningPacks(x:number): Piece[] {
     out.push(cylinder(v(x+.28,-1.56,z),v(x+1.54,-1.56,z),.23,"detailAir",sd));
     for(let i=0;i<11;i++) out.push(box(v(x+.43+i*.1,-1.56,z),v(.035,.50,.50),"detailPanel",sd));
     out.push(cylinder(v(x+1.66,-1.56,z),v(x+2.1,-1.56,z),.20,"detailDark",sd));
+    // Thin fins bridge the heavy frame plates. Keep the pack within
+    // the existing external envelope, merged by material and side.
+    for(let i=0;i<10;i++)for(let j=1;j<=4;j++)
+      out.push(box(v(x+.445+i*.10+j*.014,-1.56,z),v(.004,.47,.47),"detailSteel",sd));
+    for(const dz of [-.23,.23])for(const dy of [-.225,.225]){
+      out.push(cylinder(v(x+.39,-1.56+dy,z+dz),v(x+1.48,-1.56+dy,z+dz),.012,"detailDark",sd));
+      out.push(cylinder(v(x+.38,-1.56+dy,z+dz),v(x+.416,-1.56+dy,z+dz),.021,"detailSteel",sd,6));
+    }
     // Повторяющиеся пластины теплообменника и крепёжный хомут турбохолодильника.
     for (let j=0;j<7;j++) {
       out.push(box(v(x+.38+j*.18,-1.29,z),v(.042,.044,.52),"detailDark",sd));

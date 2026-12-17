@@ -10,11 +10,6 @@ test("installed suspension and service cowls follow each engine on both wings", 
   for (const [id, def] of Object.entries(AIRCRAFT)) {
     const style = nacelleStyleFor(def.engine);
     const spec = pylonFor(style);
-    if (id === "b737-800") {
-      assert.equal(style, "cfm56-7b");
-      assert.equal(spec, undefined);
-      continue;
-    }
     assert.ok(spec, id);
     const model = buildAircraft(def);
     const n = model.parts.get("nacelles")!.group.children as THREE.Mesh[];

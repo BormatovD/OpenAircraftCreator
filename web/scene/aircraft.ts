@@ -1,3 +1,5 @@
+import { fleetFlapTrack } from "./fleetFlapTrack.ts";
+import { fleetTail } from "./fleetTail.ts";
 // Сборка 3D-модели из определения самолёта. Каждый узел дерева масс получает свою группу мешей,
 // направление разлёта и якорь для выноски. Геометрия строится только из размеров определения,
 // поэтому рычаги (размах, диаметр вентилятора, длина фюзеляжа) сразу меняют модель.
@@ -35,7 +37,7 @@ import { cockpitGlazing } from "./cockpit.ts";
 import { a320FlightDeck } from "./a320FlightDeck.ts";
 import { a320NeoFlaps } from "./a320NeoFlaps.ts";
 import { a320NeoSlats } from "./a320NeoSlats.ts";
-import { a320GroundSpoilers } from "./a320GroundSpoilers.ts";
+import { a320GroundSpoilers, fleetSpoilers } from "./a320GroundSpoilers.ts";
 import { b737FlightDeck } from "./b737FlightDeck.ts";
 import { b757FlightDeck } from "./b757FlightDeck.ts";
 import { tu214FlightDeck } from "./tu214FlightDeck.ts";
@@ -283,7 +285,8 @@ function flapTrackFairing(wing: SurfaceShape, u: number, flap: number, flapSlide
     const rr = t < 0.3 ? r * Math.sqrt(Math.max(0, 1 - ((0.3 - t) / 0.3) ** 2)) : r * (1 - Math.pow((t - 0.3) / 0.7, 1.8)) + 0.012;
     prof.push(new THREE.Vector2(Math.max(0.004, rr), t * len));
   }
-  const g = new THREE.LatheGeometry(prof, 18);
+  const g = new THREE.LatheGeometry(prof, 36);
+  g.userData.wingFinish="fairing";
   g.rotateZ(-Math.PI / 2);
   g.scale(1, 1.15, 0.6);
   const p0 = surfacePoint(wing, u, 0.5, false);
@@ -335,7 +338,7 @@ export function installationLimits(def: AircraftDefinition) {
     const frac = def.wing.highLift.flapChordFraction;
     const flapChord = frac * wingPlanform((sideZ/semi + .77)/2).chord;
     const slide = v3(.55*flapChord,-.08*flapChord,0);
-    const neo = def.id===A320NEO.id && def.wing.highLift.flapType==="single"
+    const neo = sh.id==="a320" && def.wing.highLift.flapType==="single"
       ? a320NeoFlaps(wingShape(1),wingAcCoordinates,frac,def.wing.highLift.slats ? .11 : 0) : null;
     const tracks = neo ? neo.moving.filter(g=>g.userData.trackFairing)
       : [.3,.45,.6,.74].map(u=>flapTrackFairing(wingShape(1),u,1-frac,slide));
@@ -456,7 +459,7 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
   // Без предкрылков передняя кромка — часть кессона.
   const SLAT = hl.slats ? 0.11 : 0;
   const fillet = wingRootFairing(wingShape(1), wingWidth, sideZ, SH.gear.mainZ, tandem,
-    (x, y) => fuselageHalfWidthAt(f, x, y), SH.id === "a320" ? SLAT : undefined, def.id === A320NEO.id);
+    (x, y) => fuselageHalfWidthAt(f, x, y), SH.id === "a320" ? SLAT : undefined, SH.id === "a320");
   for (const side of [1, -1] as const) {
     fixedBody.push(fillet.geometry(side));
   }
@@ -491,14 +494,17 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
     }
   }
   const groundSpoilers = new Map<1 | -1, ReturnType<typeof a320GroundSpoilers>>();
-  const neoWing = def.id === A320NEO.id;
+  const airbusWing = SH.id === "a320";
   const neoTrailing = new Map<number,ReturnType<typeof a320NeoFlaps>>();
   const neoLeading = new Map<number,ReturnType<typeof a320NeoSlats>>();
-  if (neoWing || def.id === A320CEO.id) for (const side of [1,-1] as const) {
+  if (airbusWing) for (const side of [1,-1] as const) {
     const wing=wingShape(side);
-    if(neoWing && hl.slats) neoLeading.set(side,a320NeoSlats(wing,uSide,uTipDevices,engZ,wingWidth));
-    if(neoWing && hl.flapType==="single") neoTrailing.set(side,a320NeoFlaps(wing,wingAcCoordinates,hl.flapChordFraction,SLAT));
-    groundSpoilers.set(side,a320GroundSpoilers(wing,wingAcCoordinates,neoTrailing.has(side) ? .969 : FLAP,neoWing));
+    if(hl.slats) neoLeading.set(side,a320NeoSlats(wing,uSide,uTipDevices,engZ,wingWidth));
+    if(hl.flapType==="single") neoTrailing.set(side,a320NeoFlaps(wing,wingAcCoordinates,hl.flapChordFraction,SLAT));
+    groundSpoilers.set(side,a320GroundSpoilers(wing,wingAcCoordinates,neoTrailing.has(side) ? .969 : FLAP,airbusWing));
+  }
+  if (!airbusWing) for (const side of [1,-1] as const) {
+    groundSpoilers.set(side,fleetSpoilers(wingShape(side),def.id,flapStart,uFlapEnd,FLAP));
   }
   const boxPieces = (s: 1 | -1) => {
     const box = neoTrailing.get(s)?.fixed ?? [
@@ -586,7 +592,35 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
   // Обтекатели кареток закрылков — «лодочки» под нижней поверхностью: начинаются под кессоном,
   // выходят за заднюю кромку примерно на четверть хорды; при выпуске хвостовая часть идёт вместе с закрылком.
   const fairings = neoTrailing.size ? [] : [1, -1].flatMap((sd) => [0.3, 0.45, 0.6, 0.74].map((u) => flapTrackFairing(wingShape(sd as 1 | -1), u, FLAP, flapSlide)));
-  add("wing.highLift", [...highLift(1), ...highLift(-1), ...fairings], wingDown, v3(7, -0.4, 13), false, 3);
+  const tracks=neoTrailing.size ? [] : ([1,-1] as const).flatMap(side=>
+    [.30,.45,.60,.74].flatMap((u,i)=>{
+      const shell=fairings[(side===1?0:4)+i];
+      shell.name="flap-track-"+(i+1)+"-fairing";
+      shell.userData.trackFairing=i+1;
+      const travel=flapSlide.clone().multiplyScalar(hl.flapType==="double"?.8:1);
+      return fleetFlapTrack(wingShape(side),u,FLAP,travel,shell.userData.hinge,i+1);
+    }));
+  const devices=[...highLift(1), ...highLift(-1), ...fairings,...tracks];
+  for(const g of devices){
+    const kind=g.userData.hinge?.kind;
+    if(g.userData.wingFinish || !kind)continue;
+    if(kind==="flap")g.userData.wingFinish="flap";
+    if(kind!=="slat" && kind!=="krueger")continue;
+    // The texture coordinates span the entire wing. Normalise per device
+    // for the narrow joint shadow while retaining the original UVs.
+    const uv=g.getAttribute("uv");
+    const bounds=new THREE.Box2();
+    const pt=new THREE.Vector2();
+    for(let i=0;i<uv.count;i++)bounds.expandByPoint(pt.set(uv.getX(i),uv.getY(i)));
+    const panel=new THREE.Float32BufferAttribute(new Float32Array(2*uv.count),2);
+    for(let i=0;i<uv.count;i++){
+      bounds.getParameter(pt.set(uv.getX(i),uv.getY(i)),pt);
+      panel.setXY(i,pt.x,pt.y);
+    }
+    g.setAttribute("panelUV",panel);
+    g.userData.wingFinish="slat";
+  }
+  add("wing.highLift", devices, wingDown, v3(7, -0.4, 13), false, 3);
 
   // Система управления (ATA 27): приводы механизации и рулей — показываем силовыми цилиндрами.
   const flightControlGeoms: THREE.BufferGeometry[] = [];
@@ -602,19 +636,32 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
 
   // Законцовки.
   if (w.tip === "sharklet") {
-    const tipLe = surfacePoint(wingShape(1), 1, 0, true);
-    const sharklet = (side: 1 | -1): SurfaceShape => ({
-      root: v3(tipLe.x, tipLe.y, side * tipLe.z),
-      rootChordM: cTip,
-      tipChordM: cTip * 0.4,
-      semiSpanM: 2.43,
-      leadingEdgeSweepDeg: 38,
-      dihedralDeg: 78,
-      thicknessRoot: 0.09,
-      thicknessTip: 0.08,
-      side,
-    });
-    add("wingtips", both((s) => surfaceGeometry(sharklet(s), 8, 14)), v3(0, -6.5, 0), v3(0, 1.8, 2), false, 4.5);
+    // Span is measured in plan, including the outboard skin. The
+    // Advanced Technology winglet also has a swept lower blade.
+    const max=def.id==="b737-8";
+    const blade=(side:1|-1,lower:boolean)=>{
+      const root=surfacePoint(wingShape(side),1,0,true);
+      const run=aeroSpanM(def)/2-Math.abs(root.z);
+      const height=lower?-1.12:max?2.36:2.40;
+      const tip=lower?.22:cTip*.4;
+      if(lower)root.x+=cTip*.25;
+      const reach=run-tip*.04;
+      const g=surfaceGeometry({
+        root,side,rootChordM:cTip*(lower?.73:1),tipChordM:tip,
+        semiSpanM:Math.abs(height),leadingEdgeSweepDeg:lower?46:38,
+        dihedralDeg:0,thicknessRoot:.09,thicknessTip:.08,
+        spanPath:u=>{
+          const bend=max?.28:.65;
+          const tangent=1+bend-2*bend*u;
+          return {run:reach*u*(1+bend-bend*u),rise:height*u*u,
+            angle:Math.atan2(2*height*u,reach*tangent)};
+        },
+      },26,18);
+      g.name=lower?"max-lower-winglet":max?"max-upper-winglet":"sharklet";
+      return g;
+    };
+    add("wingtips",[...both(s=>blade(s,false)),...(max?both(s=>blade(s,true)):[])],
+      v3(0,-6.5,0),v3(0,1.8,2),false,4.5);
   } else if (w.tip === "blended" && SH.id === "b737") {
     // Rounded single NG winglet. Overall span follows Boeing; height and taper
     // follow the winglet sections of the same -800 template as the wing.
@@ -677,7 +724,7 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
     hullBox(f, wingRoot.x + 0.9, wingRoot.x + 3.6, -1.85, -1.1, -1.6, 1.6),
   ];
   // Насосы, перегородки и линии внутри прозрачных баков — визуальное развитие той же ATA 28.
-  add("fuel", [...tankGeoms, ...fuelDetails((sd) => wingShape(sd), wingRoot.x, neoWing)], v3(0, -6.5 + 3.2, 0), v3(0, 1.2, 7), true, 3);
+  add("fuel", [...tankGeoms, ...fuelDetails((sd) => wingShape(sd), wingRoot.x, airbusWing)], v3(0, -6.5 + 3.2, 0), v3(0, 1.2, 7), true, 3);
 
   // Противообледенение: передняя кромка внешних секций.
   // Internal hot-air distributors follow slats 3–5. A second static leading
@@ -703,152 +750,10 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
   const leLin = (y: number) => A_VT.le.slope * y + A_VT.le.x0;
   const teLin = (y: number) => A_VT.te.slope * y + A_VT.te.x0;
   const shiftX = L - SH.baseLengthM;
-  let finXY: AircraftModel["finXY"];
-  if (def.id===A320NEO.id) {
-    const tail=a320Tail(def);
-    add("htail",tail.horizontal,v3(6,1.2,0),v3(1.5,1.8,4),false,1.5);
-    add("vtail",tail.vertical,v3(2.5,5.5,0),v3(1.5,2.2,1.5));
-    finXY=neoFinXY;
-  } else {
-    // Привязано к концу фюзеляжа по чертежу: корень ПК стабилизатора (на оси) за 6,4 м до конца,
-    // сужение 0,30, стреловидность ПК ≈ 34°; киль — корень ПК за 7,67 м до конца, хорды 5,27/1,92 м
-    // (сужение 0,364), стреловидность ПК 39,6°, руль ≈ 32 % хорды, форкиль от 28,7 м.
-    const ht = def.htail;
-    const htSemi = ht.spanM / 2;
-    // По виду сверху AC: сужение 0,315, стреловидность ПК ≈33°, корень ПК на оси за 6,07 м до конца фюзеляжа.
-    const H_ = SH.htail;
-    const htTaper = (H_.te.slope * H_.tipZ + H_.te.x0 - (H_.le.slope * H_.tipZ + H_.le.x0)) / (H_.te.x0 - H_.le.x0);
-    const htCr = (2 * ht.areaM2) / (ht.spanM * (1 + htTaper));
-    const htLe = (Math.atan(H_.le.slope) * 180) / Math.PI;
-    const htX = L - (SH.baseLengthM - H_.le.x0);
-    const htSec = fuselageSection(f, htX + htCr * 0.5);
-    const htShape = (side: 1 | -1, extra: Partial<SurfaceShape> = {}): SurfaceShape => ({
-      root: v3(htX, htSec.cy + 0.1, 0),
-      rootChordM: htCr,
-      tipChordM: htCr * htTaper,
-      semiSpanM: htSemi,
-      leadingEdgeSweepDeg: htLe,
-      dihedralDeg: H_.dihedralDeg,
-      thicknessRoot: ht.thicknessPct / 100,
-      thicknessTip: 0.09,
-      side,
-      ...extra,
-    });
-    // Рули высоты и направления входят в массу оперения (Raymer), поэтому принадлежат ему.
-    add(
-      "htail",
-      [
-        ...both((s) => surfaceGeometry(htShape(s, { chordTo: 0.66 }))),
-        ...both((s) => moved(surfaceGeometry(htShape(s, { chordFrom: 0.66, spanFrom: 0.12 }), 12, 6), s, v3(0.8, 0, 0))),
-      ],
-      v3(6, 1.2, 0),
-      v3(1.5, 1.8, 4),
-      false,
-      1.5,
-    );
-    for (const s of [1, -1] as const) flightControlGeoms.push(actuator(surfacePoint(htShape(s), 0.35, 0.55, false).add(surfacePoint(htShape(s), 0.35, 0.55, true)).multiplyScalar(0.5), s));
-
-    const vt = def.vtail;
-    // По виду сбоку AC: корень ПК на уровне верха фюзеляжа за 7,67 м до конца, стреловидность ПК ≈41°,
-    // задней кромки ≈12,5°, высота над верхом фюзеляжа 5,83 м, сужение 0,33. Хорды масштабируются по площади.
-    // Киль — по таблице кромок с вида сбоку AC (с форкилем), без аппроксимации прямыми. Корень опущен ниже
-    // обшивки по всей хорде (верх хвостового конуса снижается к задней кромке), чтобы не было щели на стыке.
-    const T = A_VT.table;
-    const tabAt = (arr: number[], y: number) => {
-      const ys = T.y;
-      if (y <= ys[0]) return arr[0];
-      if (y >= ys[ys.length - 1]) return arr[arr.length - 1];
-      let i = 0;
-      while (ys[i + 1] < y) i++;
-      return arr[i] + ((arr[i + 1] - arr[i]) * (y - ys[i])) / (ys[i + 1] - ys[i]);
-    };
-    const FILLET_START_X = A_VT.filletX;
-    // Ниже начала таблицы передняя кромка форкиля продолжает свою кривую вниз (уходит внутрь фюзеляжа) —
-    // иначе на высоте верха фюзеляжа появляется горизонтальное «ребро» по всей хорде.
-    const LE_Y0 = A_VT.leY0;
-    const leSlope0 = (tabAt(T.le, LE_Y0 + 0.1) - tabAt(T.le, LE_Y0)) / 0.1;
-    const leAc = (y: number) => (y < LE_Y0 ? tabAt(T.le, LE_Y0) - (LE_Y0 - y) * leSlope0 : tabAt(T.le, y));
-    void FILLET_START_X;
-    const teAc = (y: number) => (y < T.y[0] ? tabAt(T.te, T.y[0]) + A_VT.te.slope * (y - T.y[0]) : tabAt(T.te, y));
-    const kH = vt.spanM / A_VT.refSpanM;
-    const vtScale = Math.sqrt(vt.areaM2 / A_VT.refAreaM2);
-    // Корень: на 5 см ниже самой низкой точки верха фюзеляжа под хордой.
-    let yLow = 3;
-    for (let x = FILLET_START_X + 0.5; x <= teAc(1.7); x += 0.25) {
-      const sec = fuselageSection(f, x + shiftX);
-      yLow = Math.min(yLow, sec.cy + sec.hh - 0.05);
-    }
-    const yTip = A_VT.tipY;
-    const vtSpanAc = yTip - yLow;
-    const yOf = (u: number) => yLow + u * vtSpanAc;
-    const vtPlanform = (u: number) => {
-      const y = yOf(u);
-      const le = leAc(y);
-      const chord = (teAc(y) - le) * vtScale;
-      const lin = teLin(y) - leLin(y);
-      // У форкиля хорда длиннее — относительная толщина уменьшается, абсолютная остаётся как у киля.
-      return { le: (le - leAc(yLow)) * kH, chord, thickness: (vt.thicknessPct / 100) * Math.min(1, lin / (teAc(y) - le)) * (1 - 0.1 * u) };
-    };
-    const vtX = leAc(yLow) + shiftX;
-    const vtCr = (teAc(yLow) - leAc(yLow)) * vtScale;
-    const vtRootY = yLow;
-    const vtShape = (extra: Partial<SurfaceShape> = {}): SurfaceShape => ({
-      root: v3(vtX, yLow, 0),
-      rootChordM: vtCr,
-      tipChordM: (teAc(yTip) - leAc(yTip)) * vtScale,
-      semiSpanM: vtSpanAc * kH,
-      leadingEdgeSweepDeg: 0,
-      dihedralDeg: 90,
-      thicknessRoot: vt.thicknessPct / 100,
-      thicknessTip: 0.09,
-      side: 1,
-      planform: vtPlanform,
-      uvSides: true,
-      // Профиль основного киля сохраняется до корня (место максимальной толщины — на 30% его хорды),
-      // а наплыв форкиля впереди — плавно утончающаяся вытянутая носовая часть.
-      halfThickness: (u: number, v: number) => {
-        const y = yOf(u);
-        const le = leAc(y);
-        const te = teAc(y);
-        const lin = (teLin(y) - leLin(y)) * vtScale;
-        const xMax = Math.max(le + 0.05, leLin(y) + 0.3 * (teLin(y) - leLin(y)));
-        const x = le + v * (te - le);
-        const vv = x <= xMax ? (0.3 * (x - le)) / (xMax - le) : 0.3 + (0.7 * (x - xMax)) / (te - xMax);
-        return nacaHalfThickness(Math.max(1e-4, vv), (vt.thicknessPct / 100) * (1 - 0.1 * u)) * lin;
-      },
-      ...extra,
-    });
-    // Руль направления: ось — прямая на 68% хорды основного киля (не наплыва), низ руля чуть выше обшивки.
-    const hinge = (u: number) => {
-      const y = yOf(u);
-      const le = leAc(y);
-      const xh = leLin(y) + 0.68 * (teLin(y) - leLin(y));
-      return Math.min(0.95, (xh - le) / (teAc(y) - le));
-    };
-    const uRudder = Math.max(0.02, (fuselageSection(f, teAc(2.0) + shiftX).cy + fuselageSection(f, teAc(2.0) + shiftX).hh + 0.12 - yLow) / vtSpanAc);
-    const rudder = surfaceGeometry(vtShape({ spanFrom: uRudder, spanTo: 0.94, hingeAt: hinge, hingeSide: "control" }), 18, 8);
-    rudder.userData.offset = v3(0.8, 0, 0);
-    add(
-      "vtail",
-      [
-        surfaceGeometry(vtShape({ spanTo: uRudder }), 4, 28),
-        surfaceGeometry(vtShape({ spanFrom: uRudder, spanTo: 0.94, hingeAt: hinge, hingeSide: "fixed" }), 36, 28),
-        surfaceGeometry(vtShape({ spanFrom: 0.94 }), 3, 28),
-        rudder,
-      ],
-      v3(2.5, 5.5, 0),
-      v3(1.5, 2.2, 1.5),
-    );
-    const rudderAct = new THREE.CylinderGeometry(0.07, 0.07, 0.8, 10);
-    rudderAct.rotateZ(Math.PI / 2);
-    rudderAct.translate(vtX + vtCr * 0.75, vtRootY + 1.6, 0);
-    flightControlGeoms.push(rudderAct);
-    finXY = (u: number, v: number): [number, number] => {
-      const y = yOf(u);
-      const le = leAc(y);
-      return [le + v * (teAc(y) - le), y];
-    };
-  }
+  const tail=def.id===A320NEO.id ? {...a320Tail(def),finXY:neoFinXY} : fleetTail(def,SH,f);
+  add("htail",tail.horizontal,v3(6,1.2,0),v3(1.5,1.8,4),false,1.5);
+  add("vtail",tail.vertical,v3(2.5,5.5,0),v3(1.5,2.2,1.5));
+  const finXY=tail.finXY;
   add("flightControls", flightControlGeoms, v3(0, -9.5, 0), v3(-4, -2.5, -13), false, 4);
 
   // ——— Двигатели и гондолы ———
@@ -941,8 +846,8 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
     const localPylon = pg && pylonSpec ? pg.translate(-nacX, -axisY, -side * engZ) : undefined;
     const installation = pylonSpec && installationGeometry(pylonSpec, segments, lengthK, radiusK, wingAt,
       localPylon, ps90a || style === "leap1a" ? u => wingAt(u, true) : undefined,
-      style === "leap1a" ? (u, z, upper) =>
-        surfacePoint(wingShape(side), (engZ + side * z) / wingWidth, u, upper).sub(reverserOrigin) : undefined);
+      ps90a || style === "leap1a" ? (u, z, upper) =>
+        surfacePoint(wingShape(side), (engZ + side * z) / wingWidth, u, upper).sub(reverserOrigin) : undefined, side);
     if (installation && style === "leap1a") {
       const pylon = installation.fairing;
       pylon.userData.tone = "detailSteel";
@@ -1120,7 +1025,7 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
   // The folded wheel is in the belly, inboard of the visible root junction.
   // From the sidewall outwards the well roof stays inside the fillet and wing.
   const retractAngle = THREE.MathUtils.degToRad(G.retractDeg);
-  const neoMain = def.id === A320NEO.id;
+  const neoMain = SH.id === "a320";
   const legLength = neoMain ? mainFreeLength : pivotY - groundY - G.mainR;
   const stowedTyreTop = pivotY - (legLength - G.mainR) * Math.cos(retractAngle)
     + (G.mainWheelGap + G.mainTireW / 2) * Math.sin(retractAngle);
@@ -1161,7 +1066,7 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
     } else gearParts.push(g);
   }
   add("gear.main", gearParts, v3(0, -9, 0), v3(9, -2.5, -4));
-  const neoNose = def.id === A320NEO.id;
+  const neoNose = SH.id === "a320";
   const noseSkin = (x:number,z:number) => belly(x,z) - (neoNose ? .0003 : .014);
   const nose = neoNose ? a320NoseGear(G,groundY,noseSkin) : noseLandingGear(G, groundY, profile);
   if (!neoNose) nose.push(...noseDoors(profile, G, nose[0].userData.basePos, noseSkin));
@@ -1240,20 +1145,19 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
     geometry.userData.tone = tone;
     return geometry;
   });
-  const doors=def.id===A320NEO.id ? a320Doors(def,hull) : undefined;
+  const doors=a320Doors(def,hull);
   // Trim only the buried part of the fillet behind the emergency hatches.
-  if(doors)for(const g of fixedBody)if(g.name==="wing-root-fairing"){
+  for(const g of fixedBody)if(g.name==="wing-root-fairing"){
     cutProfiles(g,doors.doors.filter(d=>d.exit && d.side===g.userData.side)
       .map(d=>({side:d.side,rows:insetDoor(d.outline,-.016,-.025)})));
   }
-  if (def.id === A320NEO.id) hull.userData.noseSkin = true;
-  add("fuselage", [hull, fairing, ...glazing, ...fittings, ...fixedBody.slice(2), ...doors?.parts ?? []], v3(0, 0, 0), v3(7, 2.6, 3));
+  if (SH.id==="a320") hull.userData.noseSkin = true;
+  add("fuselage", [hull, fairing, ...glazing, ...fittings, ...fixedBody.slice(2), ...doors.parts], v3(0, 0, 0), v3(7, 2.6, 3));
   add("gear.nose", nose, v3(-2.5, -8, 0), v3(-1.5, -1.4, -1.5));
 
   // ——— Бортовые системы (внутри фюзеляжа, при разлёте поднимаются над ним ярусами) ———
   add("avionics", avionicsRack(2.95), v3(0, 6.5, 0), v3(-1, 1, -1.5));
-  const flightDeck = def.id === A320NEO.id ? a320FlightDeck(f, true)
-    : def.id === A320CEO.id ? a320FlightDeck(f)
+  const flightDeck = SH.id==="a320" ? a320FlightDeck(f,def.id.endsWith("neo"),def.id===A320NEO.id)
     : def.id === B737_300.id ? b737FlightDeck(f, "classic")
     : def.id === B737_800.id ? b737FlightDeck(f, "ng")
     : def.id === B737_8.id ? b737FlightDeck(f, "max")
@@ -1362,11 +1266,22 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
   add("electrical.harness", harnessGeometry(harnessStrands), v3(0, 10.5, 0), v3(2, 1.2, -2));
   add("hydraulics", hydraulicBay(mainX - 2.2), v3(0, 6.5, 0), v3(0.5, 1, 1.8));
   add("airConditioning", airConditioningPacks(wingRoot.x + 0.8), v3(0, 6.5, 0), v3(-0.5, 1, -2));
+  // Give the non-Airbus installations the same physical material response.
+  for(const g of apu.internal){
+    const d=g.userData, role=d.apuRole || "";
+    if(d.apuFinish)continue;
+    d.apuFinish=/turbine|combustor-case|exhaust-transition/.test(role)?"hot":
+      /fuel-line|manifold|fitting/.test(role)?"brass":
+      /oil-.*line|cable|terminal/.test(role)?"dark":
+      /flange|collar|rod|bolt|bleed-duct/.test(role)?"steel":
+      /generator|compressor|gearbox/.test(role)?"alloy":
+      d.tone==="detailDark"?"iron":d.tone==="detailPanel"?"paint":"steel";
+  }
   add("apu", [...apu.internal, ...apu.external], v3(4, 4.5, 0), v3(1.5, 1, 1.2));
   const key = cabinKey(def);
   const previousCabin = opts.previous && cabinGeometry.get(opts.previous);
   const cabin = previousCabin?.key === key ? previousCabin.geometry : isTu ? tu214Cabin(def) : fleetCabin(def);
-  if(doors && previousCabin?.geometry!==cabin) cutCabinDoorways(cabin.furnishings,doors.doors);
+  if(previousCabin?.geometry!==cabin) cutCabinDoorways(cabin.furnishings,doors.doors);
   add("furnishings", cabin.furnishings, v3(0, 13.5, 0), v3(-4, 2.2, -2.5));
   add("operatorItems", cabin.operatorItems, v3(0, 13.5, 0), v3(9, 3.4, 2.5));
   const apuInfo = {

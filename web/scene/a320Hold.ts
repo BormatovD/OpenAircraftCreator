@@ -25,10 +25,10 @@ function flatPatch(x0: number, x1: number, y: number, z0: number, z1: number, do
 }
 
 export function holdInterior(f: FuselageShape, kind: HoldKind, cx: number, width: number,
-  y0: number, y1: number, add: AddPart) {
+  y0: number, y1: number, add: AddPart, containerSystem = true, inwardHatch = false) {
   const bulk = kind === "bulk";
   const floor = Math.min(y0, y1) + .022;
-  const ceiling = -.585;
+  const ceiling = containerSystem ? -.585 : y1 + .035;
   // End this local cutaway before the electrical bay and the wing fairing.
   const radius = bulk ? 1.15 : 1.337;
   const xStart = cx - radius;
@@ -55,8 +55,11 @@ export function holdInterior(f: FuselageShape, kind: HoldKind, cx: number, width
     const xb = xStart + (xEnd - xStart) * (i + 1) / bays;
     const topA = side(xa, 3), topB = side(xb, 3);
     const bottomA = side(xa, 0), bottomB = side(xb, 0);
-    ceilingPanels.push(patch([xa, ceiling, -topA], [xa, ceiling, topA],
-      [xb, ceiling, topB], [xb, ceiling, -topB], true));
+    // The inward-opening hatch stows in the upper shoulder recess.
+    const cutout=inwardHatch&&xb>cx-width/2-.07&&xa<cx+width/2+.07;
+    const edgeA=cutout?Math.max(-topA,.18):-topA,edgeB=cutout?Math.max(-topB,.18):-topB;
+    ceilingPanels.push(patch([xa, ceiling, edgeA], [xa, ceiling, topA],
+      [xb, ceiling, topB], [xb, ceiling, edgeB], true));
     deck.push(patch([xa, floor, -bottomA], [xa, floor, bottomA],
       [xb, floor, bottomB], [xb, floor, -bottomB]));
 
@@ -70,7 +73,7 @@ export function holdInterior(f: FuselageShape, kind: HoldKind, cx: number, width
     }
     const edge = Math.min(bottomA, bottomB) - .026;
     floorJoints.push(flatPatch(xa + .009, xa + .015, floor + .001, -edge, edge));
-    if (i > 0) joins.push(flatPatch(xa - .004, xa + .004, ceiling - .001, -topA + .018, topA - .018, true));
+    if (i > 0 && !cutout) joins.push(flatPatch(xa - .004, xa + .004, ceiling - .001, -topA + .018, topA - .018, true));
   }
   // Return the lining along the right side to both jambs.
   for (const sign of [-1, 1]) {
@@ -112,7 +115,7 @@ export function holdInterior(f: FuselageShape, kind: HoldKind, cx: number, width
   add(lampRims, "trim", "hold-light-housings");
   add(lamps, "ivory", "hold-light-diffusers");
 
-  if (bulk) {
+  if (bulk || !containerSystem) {
     const sockets: THREE.BufferGeometry[] = [];
     const plates: THREE.BufferGeometry[] = [];
     for (const offset of [-.78, -.39, 0, .39, .78]) {

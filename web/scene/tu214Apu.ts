@@ -1,3 +1,5 @@
+import { apuFlange } from "./apuFlange.ts";
+import { axle, batch, bentLine, generatorAssembly, inletActuator, mountAssembly, roundedCase, shellProfile, sealRing, skinRoute, routedLine, caseFittings, boltedCover, type ApuFinish } from "./apuInstallationHardware.ts";
 // Passenger Tu-214 / TA-12-60 inspection envelope. See docs/aggregates/tu214-apu.md.
 // The package is deliberately independent of the aircraft mass estimator.
 import * as THREE from "three";
@@ -40,10 +42,6 @@ function cylinder(a: THREE.Vector3, b: THREE.Vector3, r0: number, r1 = r0, open 
   return g.translate(center.x, center.y, center.z);
 }
 
-function box(center: THREE.Vector3, x: number, y: number, z: number) {
-  return new THREE.BoxGeometry(x, y, z).translate(center.x, center.y, center.z);
-}
-
 function faces(points: THREE.Vector3[][]) {
   const coords: number[] = [];
   for (const q of points) for (let i = 1; i + 1 < q.length; i++) coords.push(...q[0].toArray(), ...q[i].toArray(), ...q[i + 1].toArray());
@@ -80,47 +78,116 @@ function intakePanel(f: FuselageShape, o: Tu214ApuOpening, inset = .012) {
     quads.push([point(i, j, .008), point(i, j + 1, .008), point(i, j + 1, -.012), point(i, j, -.012)]);
   for (const j of [0, 8]) for (let i = 0; i < 12; i++)
     quads.push([point(i, j, .008), point(i + 1, j, .008), point(i + 1, j, -.012), point(i, j, -.012)]);
-  return faces(quads);
+  return faces(o.side===1 ? quads : quads.map(q=>q.reverse()));
 }
 
 /** Rectangular-to-round duct wall; open at both ends so the inlet is inspectable. */
 function intakeDuct(f: FuselageShape, o: Tu214ApuOpening, end: THREE.Vector3) {
-  const corners = [[o.x0, o.y0], [o.x1, o.y0], [o.x1, o.y1], [o.x0, o.y1]];
-  const lip = corners.map(([x, y]) => skinPoint(f, x, y, o.side, -.025));
-  const inner = corners.map(([x, y], i) => v(x, y, lip[i].z * .77));
-  const round = corners.map((_, i) => v(end.x + .19 * (i === 0 || i === 3 ? -1 : 1), end.y + .17 * (i < 2 ? -1 : 1), end.z));
-  return faces(lip.flatMap((p, i) => {
-    const j = (i + 1) % 4;
-    return [[p, lip[j], inner[j], inner[i]], [inner[i], inner[j], round[j], round[i]]];
+  const cx=(o.x0+o.x1)/2,cy=(o.y0+o.y1)/2;
+  const halfX=(o.x1-o.x0)/2,halfY=(o.y1-o.y0)/2;
+  const rings=Array.from({length:7},(_,i)=>Array.from({length:40},(_,j)=>{
+    const a=2*Math.PI*(j+.5)/40;
+    const c=Math.cos(a),s=Math.sin(a), square=1/Math.max(Math.abs(c),Math.abs(s));
+    const x=cx+halfX*c*square, y=cy+halfY*s*square;
+    const start=skinPoint(f,x,y,o.side,-.012);
+    const target=v(end.x+.19*c,end.y+.17*s,end.z);
+    const depth=i/6,progress=THREE.MathUtils.smoothstep(depth,0,1);
+    return v(THREE.MathUtils.lerp(start.x,target.x,progress),
+      THREE.MathUtils.lerp(start.y,target.y,progress),THREE.MathUtils.lerp(start.z,target.z,depth));
   }));
+  const quads:THREE.Vector3[][]=[];
+  for(let i=1;i<rings.length;i++)
+    for(let j=0;j<rings[i].length;j++){
+      const k=(j+1)%rings[i].length;
+      const quad=[rings[i-1][j],rings[i-1][k],rings[i][k],rings[i][j]];
+      quads.push(o.side===1?quad:quad.reverse());
+    }
+  return faces(quads);
+
 }
 
 /** Build only with the Tu-214 shape set selected, as with fuselageGeometry(). */
 export function tu214Apu(f: FuselageShape): Tu214ApuPackage {
   const { startX: x, endX, axisY: y, exhaustX, openings } = layout(f);
   const internal: THREE.BufferGeometry[] = [], external: THREE.BufferGeometry[] = [];
-  const add = (g: THREE.BufferGeometry, role: string, tone = "detailSteel") => internal.push(tagged(g, role, "internal", tone));
-  // The outside casing shows the sequence of the supported TA-12-60 architecture.
-  // No invented blade count, accessory part number, or wiring loom is asserted.
-  add(cylinder(v(x + .29, y, 0), v(x + .76, y, 0), .225, .245), "compressor-case");
-  add(cylinder(v(x + .76, y, 0), v(x + 1.16, y, 0), .278), "combustor-case", "detailPanel");
-  add(cylinder(v(x + 1.16, y, 0), v(endX, y, 0), .245, .19), "turbine-case");
-  add(cylinder(v(x + .04, y - .03, 0), v(x + .32, y - .03, 0), .21, .225), "accessory-gearbox", "detailPanel");
-  add(cylinder(v(x, y - .225, .155), v(x + .54, y - .225, .155), .112), "generator");
+  const add = (g: THREE.BufferGeometry, role: string, tone = "detailSteel", finish?: ApuFinish) => {
+    const part=tagged(g,role,"internal",tone);
+    if(finish)part.userData.apuFinish=finish;
+    internal.push(part);
+  };
+  const addDetail: Parameters<typeof generatorAssembly>[0]=(g,name,role,tone,finish)=>{
+    const part=tagged(g,name,"internal",tone);
+    part.userData.apuRole=role;
+    if(finish)part.userData.apuFinish=finish;
+    internal.push(part);
+  };
+  // External outline reconstructed within the legacy TA-12-60 catalogue
+  // envelope (1588 × 682 × 718 mm). Installed services can extend beyond it.
+  add(shellProfile(x,y,0,[[.29,.214],[.312,.226],[.352,.231],[.378,.223],[.464,.226],[.566,.236],
+    [.601,.244],[.626,.249],[.666,.249],[.688,.243],[.76,.245]]),"compressor-case","detailSteel","alloy");
+  add(shellProfile(x,y,0,[[.755,.247],[.773,.269],[.798,.282],[.833,.285],[.856,.276],
+    [.998,.271],[1.034,.282],[1.076,.276],[1.124,.258],[1.16,.245]]),"combustor-case","detailPanel","hot");
+  add(shellProfile(x,y,0,[[1.16,.245],[1.178,.248],[1.213,.240],[1.251,.225],[1.286,.228],
+    [1.328,.216],[1.401,.203],[1.447,.199],[1.474,.200],[1.513,.193],[endX-x,.19]]),"turbine-case","detailSteel","hot");
+  add(shellProfile(x,y-.03,0,[[.04,.201],[.052,.216],[.079,.217],[.102,.203],[.238,.207],
+    [.248,.216],[.278,.226],[.305,.225],[.32,.219]]),"accessory-gearbox","detailPanel","alloy");
+  add(roundedCase(x+.196,y-.215,-.009,.231,.081,.278,.022),"accessory-sump","detailPanel","iron");
+  boltedCover(addDetail,"accessory-sump",v(x+.196,y-.173,-.009),.187,.237);
+  const tieRods=[];
+  for(let i=0;i<12;i++){
+    const a=2*Math.PI*i/12;
+    tieRods.push(bentLine(skinRoute(x,y,0,[[.82,.287,a],[.93,.281,a],[1.035,.285,a],[1.14,.258,a]]),.0046));
+  }
+  add(batch(tieRods),"combustor-shell-tie-rods","detailSteel","iron");
+  add(batch([sealRing(x+.397,y,0,.228),sealRing(x+.684,y,0,.248),sealRing(x+1.106,y,0,.270),
+    sealRing(x+1.412,y,0,.209)]),"transport-case-seams","detailDark","iron");
+  caseFittings(addDetail,"compressor-monitor",x+.618,y,0,.249,[.81,2.50,4.76]);
+  caseFittings(addDetail,"combustor-injector",x+1.044,y,0,.280,[.12,1.08,2.03,3.04,4.13,5.17]);
+  generatorAssembly(addDetail,x,x+.54,y-.225,.155,.112,"tau");
   add(cylinder(v(x + .05, y - .135, -.19), v(x + .42, y - .135, -.19), .09), "starter");
+  add(batch([cylinder(v(x+.052,y-.135,-.19),v(x+.084,y-.135,-.19),.101),
+    cylinder(v(x+.35,y-.135,-.19),v(x+.392,y-.135,-.19),.100)]),"starter-collars");
+  add(roundedCase(x+.22,y-.064,-.237,.116,.061,.092,.008),"starter-terminal","detailDark","iron");
+  boltedCover(addDetail,"starter-terminal",v(x+.22,y-.032,-.237),.089,.061);
+  routedLine(addDetail,"starter-loom","starter-loom",[v(x+.173,y-.038,-.246),v(x+.146,y-.017,-.284),
+    v(x+.186,y+.017,-.298),v(x+.318,y+.047,-.291)],.006,"dark");
   // Generic supported oil service volume; not a named oil-tank installation.
-  add(box(v(x + .57, y + .235, -.09), .24, .18, .21), "oil-service-volume", "detailPanel");
-  for (const dx of [.31, .74, 1.16, 1.51])
-    add(cylinder(v(x + dx - .016, y, 0), v(x + dx + .016, y, 0), dx === .74 || dx === 1.16 ? .285 : .24), "case-flange");
+  add(roundedCase(x+.57,y+.235,-.09,.24,.18,.21,.036),"oil-service-volume","detailPanel","paint");
+  add(roundedCase(x+.57,y+.323,-.09,.201,.012,.163,.006),"oil-service-cover","detailSteel","alloy");
+  boltedCover(addDetail,"oil-service",v(x+.57,y+.331,-.09),.169,.126);
+  add(axle(v(x+.525,y+.321,-.071),v(x+.525,y+.342,-.071),.026,.028,12),"oil-filler-cap","detailSteel","brass");
+  for (const [i,dx] of [.31,.74,1.16,1.51].entries()){
+    const g=apuFlange(x+dx,y,[.236,.266,.268,.218][i],.027);
+    addDetail(g,`case-flange-${i}`,"case-flange","detailSteel","steel");
+  }
   for (const dx of [.38, 1.32]) for (const side of [-1, 1]) {
     const base = v(x + dx, y - .42, side * .37);
-    add(cylinder(base, v(x + dx, y - .14, side * .18), .022), "mount-link");
-    add(box(base, .16, .045, .12), "mount-foot", "detailPanel");
+    mountAssembly(addDetail,`cradle-${dx}-${side}`,v(x+dx+.10,y-.14,side*.18),base,false);
   }
-  // Air extraction and service lines are short, generic interface runs.
-  add(cylinder(v(x + .82, y + .25, 0), v(x + .82, y + .41, .10), .055), "bleed-interface");
-  add(cylinder(v(x + .82, y + .41, .10), v(x + .19, y + .41, .10), .055), "bleed-duct");
-  add(cylinder(v(x + .21, y - .18, -.15), v(x + .88, y - .21, -.20), .012), "service-line");
+  const p=(u:number,dy:number,z:number)=>v(x+u,y+dy,z);
+  routedLine(addDetail,"bleed-duct","bleed-duct",[p(.82,.285,0),p(.83,.348,.09),p(.66,.407,.115),p(.24,.407,.115),p(.07,.37,.11)],.049,"steel",[]);
+  add(axle(p(.34,.407,.115),p(.53,.407,.115),.067),"bleed-shutoff-valve","detailPanel");
+  add(roundedCase(x+.43,y+.388,.184,.094,.081,.072,.012),"bleed-valve-actuator","detailDark");
+  routedLine(addDetail,"oil-supply-line","oil-supply-line",skinRoute(x,y,0,
+    [[.23,.298,-2.14],[.37,.282,-2.19],[.62,.294,-2.19],[.89,.313,-2.46]]),.010,"steel");
+  routedLine(addDetail,"oil-scavenge-line","oil-scavenge-line",skinRoute(x,y,0,
+    [[1.37,.241,-2.38],[1.19,.282,-2.48],[.92,.309,-2.50],[.62,.294,-2.19]]),.010,"steel");
+  add(roundedCase(x+.58,y-.15,.231,.142,.118,.10,.019),"fuel-metering-block","detailPanel","iron");
+  const fuelClock=1.08;
+  routedLine(addDetail,"fuel-manifold","fuel-manifold",
+    [p(.56,-.13,.277),p(.63,-.06,.290),...skinRoute(x,y,0,[[.67,.297,1.74],[.83,.329,1.36],[1.044,.311,fuelClock]])],
+    .008,"brass");
+  for(const [i,clock] of [2.03,4.13,5.17].entries()){
+    const trace=skinRoute(x,y,0,[[1.044,.306,clock],[.91,.307,clock],[.75,.274,clock+.095],
+      [.618,.275,clock+.14],[.481,.263,clock+.12]]);
+    routedLine(addDetail,`case-signal-loom-${i}`,"routed-sensor-lead",trace,.0045,"dark");
+  }
+  caseFittings(addDetail,"starter-loom-anchor",x+.318,y,0,.275,[-1.42]);
+  const collectorY=y+.08;
+  add(shellProfile(x,collectorY,0,[[.332,.218],[.357,.234],[.407,.236],[.45,.220]]),
+    "intake-collector","detailSteel","iron");
+  add(batch([sealRing(x+.351,collectorY,0,.231,.009),sealRing(x+.443,collectorY,0,.222,.008)]),
+    "intake-collector-bands","detailSteel","steel");
   for (const o of openings) {
     const side = o.side;
     add(intakeDuct(f, o, v(x + .34, y + .08, side * .22)), `intake-duct-${side}` , "detailDark");
@@ -128,6 +195,17 @@ export function tu214Apu(f: FuselageShape): Tu214ApuPackage {
     const motion: ApuDoorMotion = { pivot: skinPoint(f, o.x1 - .012, (o.y0 + o.y1) / 2, side), axis: v(0, 1, 0), angle: side * Math.PI / 3 };
     door.userData.apuDoor = motion;
     external.push(door);
+    for(const dy of [-.123,.123]){
+      const position=motion.pivot.clone().addScaledVector(motion.axis,dy);
+      external.push(tagged(axle(position.clone().addScaledVector(motion.axis,-.027),
+        position.clone().addScaledVector(motion.axis,.027),.015),`intake-hinge-${side}-${dy}`,"external"));
+    }
+    inletActuator((g,name,role,tone)=>{
+      const part=tagged(g,name,"external",tone);
+      part.userData.apuRole=role;
+      external.push(part);
+    },motion,skinPoint(f,o.x1+.067,o.y0+.13,side,-.21),
+      skinPoint(f,o.x1-.203,o.y0+.13,side,-.021),`intake-actuator-${side}`);
     // A thin visible reveal follows the aperture; no black decal over intact skin.
     const rim = faces([[skinPoint(f, o.x0, o.y0, side, .006), skinPoint(f, o.x1, o.y0, side, .006), skinPoint(f, o.x1, o.y0, side, -.035), skinPoint(f, o.x0, o.y0, side, -.035)],
       [skinPoint(f, o.x0, o.y1, side, .006), skinPoint(f, o.x1, o.y1, side, .006), skinPoint(f, o.x1, o.y1, side, -.035), skinPoint(f, o.x0, o.y1, side, -.035)],
@@ -139,13 +217,25 @@ export function tu214Apu(f: FuselageShape): Tu214ApuPackage {
   add(cylinder(v(endX, y, 0), v(endX + .23, y + .04, 0), .19, .23, true), "exhaust-transition");
   // Open wall, with its opposite inner surface: no solid cylinder across the gas path.
   const pipeA = v(endX + .23, y + .04, 0), pipeB = v(exhaustX + .018, outletY, 0);
-  add(cylinder(pipeA, pipeB, .23, r, true), "exhaust-pipe", "detailDark");
+  add(cylinder(pipeA, pipeB, .23, r, true), "exhaust-pipe", "detailDark","hot");
+  const pipeAxis=pipeB.clone().sub(pipeA).normalize(), couplings=[];
+  for(const t of [.18,.47,.77]){
+    const center=pipeA.clone().lerp(pipeB,t);
+    const outer=THREE.MathUtils.lerp(.23,r,t)+.008;
+    const ring=new THREE.TorusGeometry(outer,.008,8,56)
+      .applyQuaternion(new THREE.Quaternion().setFromUnitVectors(v(0,0,1),pipeAxis))
+      .translate(center.x,center.y,center.z);
+    couplings.push(ring);
+  }
+  add(batch(couplings),"exhaust-wall-band-clamps","detailSteel","steel");
   const innerPipe = cylinder(pipeA, pipeB, .22, r - .009, true);
   // Reverse the inner wall normals so it remains visible through the open lip.
   const ix = innerPipe.getIndex()!;
   for (let i = 0; i < ix.count; i += 3) { const a = ix.getX(i); ix.setX(i, ix.getX(i + 1)); ix.setX(i + 1, a); }
   innerPipe.computeVertexNormals();
-  add(innerPipe, "exhaust-inner-wall", "detailDark");
+  const linerUV=innerPipe.getAttribute("uv");
+  for(let i=0;i<linerUV.count;i++) linerUV.setY(i,1.95+linerUV.getY(i)*.82);
+  add(innerPipe, "exhaust-inner-wall", "detailDark","soot");
   // The final hull nose is replaced with an annular aft face around the outlet.
   const sec = fuselageSection(f, exhaustX), annulus: THREE.Vector3[][] = [];
   for (let i = 0; i < 64; i++) {
@@ -159,6 +249,7 @@ export function tu214Apu(f: FuselageShape): Tu214ApuPackage {
     const a = Math.PI * 2 * i / 48, b = Math.PI * 2 * (i + 1) / 48;
     return [v(exhaustX - .20, outletY, 0), v(exhaustX - .20, outletY + (r - .01) * Math.sin(a), (r - .01) * Math.cos(a)), v(exhaustX - .20, outletY + (r - .01) * Math.sin(b), (r - .01) * Math.cos(b))];
   }));
+  // Place the depth screen aft of the engine rather than at the visible lip.
   external.push(tagged(throat, "exhaust-depth", "external", "detailDark"));
   return { internal, external, variant: "ТА-12-60 · пассажирский Ту-214", intakeOpenings: openings, exhaustX,
     camera: { target: v(x + 1.25, y + .12, 0), direction: v(1, .35, 1).normalize(), distanceM: 5.7 } };

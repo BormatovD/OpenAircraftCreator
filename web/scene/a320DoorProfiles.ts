@@ -1,17 +1,18 @@
 import * as THREE from "three";
 import type { AircraftDefinition } from "../../src/definition.ts";
-import { cabinOpenings, cargoOpenings } from "./features.ts";
-import { fuselageHalfWidthAt, sectionV, type FuselageShape } from "./shapes.ts";
+import { drawingSide, cabinOpenings, cargoOpenings } from "./features.ts";
+import { fuselageHalfWidthAt, fuselageSection, sectionV, type FuselageShape } from "./shapes.ts";
 import type { Feature } from "./shapeSet.ts";
 
 export type Side=1|-1;
+export type DoorTravel="carrier"|"plug-swing"|"lift-swing"|"remove-in"|"remove-out"|"hinge-up"|"hinge-down"|"hinge-in"|"bulk-in";
 export type DoorKind="front"|"rear"|"first"|"second"|"forward"|"aft"|"bulk";
 export type Row=[y:number,left:number,right:number];
 export type Outline=Row[];
 export interface Door {
   id:string; kind:DoorKind; side:Side; cx:number; cy:number;
   outline:Outline; width:number; height:number; sill:number;
-  exit:boolean; cargo:boolean; pivot:THREE.Vector3;
+  exit:boolean; cargo:boolean; travel:DoorTravel; pivot:THREE.Vector3;
 }
 export const v=(x:number,y=0,z=0)=>new THREE.Vector3(x,y,z);
 const lerp=THREE.MathUtils.lerp;
@@ -60,23 +61,54 @@ export function subdivide(rows:Outline,step=.046):Outline {
 
 export function doorPlan(def:AircraftDefinition):Door[] {
   const doors:Door[]=[];
-  const add=(q:Feature,side:Side,kind:DoorKind,id:string)=>{
-    const cx=(q.x0+q.x1)/2,cy=(q.y0+q.y1)/2,width=q.x1-q.x0,height=q.y1-q.y0;
+  const boeing737=def.shapeSet==="b737",boeing757=def.shapeSet==="b757",tupolev=def.shapeSet==="tu214";
+  const add=(q:Feature,side:Side,kind:DoorKind,id:string,travel:DoorTravel)=>{
+    const cx=(q.x0+q.x1)/2;
+    const edgeSections=[q.x0,cx,q.x1].map(x=>fuselageSection(def.fuselage,x));
+    // Keep an approximate side-view hatch away from the crown and keel if
+    // the local body contour or a fuselage dimension changes.
+    const lowerLimit=Math.max(...edgeSections.map(({cy,hh})=>cy-hh+.035));
+    const upperLimit=Math.min(...edgeSections.map(({cy,hh})=>cy+hh-.035));
+    const fittedHeight=Math.min(q.y1-q.y0,Math.max(.06,upperLimit-lowerLimit));
+    const bottom=Math.max(lowerLimit,Math.min(q.y0,upperLimit-fittedHeight));
+    const top=bottom+fittedHeight;
+    const cy=(bottom+top)/2,width=q.x1-q.x0,height=top-bottom;
     const outline=q.poly?.length?traced(q.poly):rounded(cx,cy,width,height,kind==="bulk" ? .089 : .122);
     const cargo=q.kind==="cargo",exit=q.kind==="exit";
-    const y=cargo?q.y1:cy;
-    const pivot=v(cx,y-(kind==="bulk" ? .037:0),side*(fuselageHalfWidthAt(def.fuselage,cx,y)-(kind==="bulk" ? .144 : cargo ? -.023 : .058)));
-    doors.push({id,kind,side,cx,cy,outline,width,height,sill:q.y0,cargo,exit,pivot});
+    const topHinge=travel==="hinge-up"||travel==="hinge-in"||travel==="bulk-in";
+    const y=travel==="remove-out"||travel==="hinge-down"?bottom:topHinge?top:cy;
+    const insetM=travel==="bulk-in"?.144:travel==="hinge-up"?-.023:travel==="hinge-in"?.096:.058;
+    const hingeX=travel==="plug-swing" ? (tupolev?q.x1+.012:q.x0-.012) : cx;
+    const pivot=v(hingeX,y-(travel==="bulk-in"?.037:0),side*(fuselageHalfWidthAt(def.fuselage,hingeX,y)-insetM));
+    doors.push({id,kind,side,cx,cy,outline,width,height,sill:bottom,cargo,exit,travel,pivot});
   };
   for(const side of [1,-1] as const){
-    const [front,first,second,rear]=cabinOpenings(def,side);
+    const featureSide=drawingSide(side);
+    const openings=cabinOpenings(def,featureSide).sort((a,b)=>a.x0-b.x0);
+    const overwing=openings.filter(q=>q.kind==="exit"&&q.y1-q.y0<1.46);
     const suffix=side===1?"L":"R";
-    add(front,side,"front","1"+suffix);
-    add(first,side,"first","FWD-"+suffix);
-    add(second,side,"second","AFT-"+suffix);
-    add(rear,side,"rear","4"+suffix);
+    openings.forEach((q,i)=>{
+      const first=i===0,last=i===openings.length-1,overwingIndex=overwing.indexOf(q);
+      const kind=first?"front":last?"rear":i===1?"first":"second";
+      const doorNumber=first?"1":last?"4":tupolev?String(i+1):String(i+1-overwing.filter(h=>h.x0<q.x0).length+(def.id==="a321neo"&&overwing.length?1:0));
+      const id=tupolev ? doorNumber+suffix
+        : overwingIndex>=0 ? (overwingIndex===0?"FWD-":"AFT-")+suffix
+        : boeing737&&q.kind==="exit" ? "MID-"+suffix : doorNumber+suffix;
+      // Boeing ARFF 737 and 757 distinguish removable panels from the
+      // spring-loaded 737 NG/MAX overwing exit. The Ulyanovsk Tu-214
+      // training manual describes the outward-separating lower-edge hatch.
+      const travel=tupolev ? (q.kind==="exit"?"remove-out":"plug-swing")
+        : overwingIndex>=0 ? ((boeing737&&def.id!=="b737-300")||def.id==="a321neo"?"hinge-up":"remove-in")
+        : boeing737&&q.kind==="exit"?"hinge-down"
+        : boeing737||boeing757 ? "plug-swing" : q.kind==="exit"?"lift-swing":"carrier";
+      add(q,side,kind,id,travel);
+    });
   }
-  cargoOpenings(def).forEach((q,i)=>add(q,-1,(["forward","aft","bulk"] as const)[i],["FWD","AFT","BULK"][i]));
+  cargoOpenings(def).forEach((q,i)=>{
+    const kind=(["forward","aft","bulk"] as const)[i];
+    const travel=boeing737?"hinge-in":kind==="bulk"&&!tupolev?"bulk-in":"hinge-up";
+    add(q,-1,kind,["FWD","AFT","BULK"][i],travel);
+  });
   return doors;
 }
 export type Surface=(x:number,y:number)=>number;

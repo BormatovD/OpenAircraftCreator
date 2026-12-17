@@ -72,7 +72,7 @@ export function contextFor(def: AircraftDefinition): EvalContext {
         provenMinClearanceM: .74,
         clearanceReference: "Boeing 757 ACAP Rev H §2.3.1: общий диапазон 0,74–0,86 м при загрузке/разгрузке; разделения по двигателям нет. Модельные значения сняты с геометрии. https://www.boeing.com/content/dam/boeing/v2/airports/acaps/757_Rev_H.pdf" }),
       ...(def.shapeSet === "tu214" && { nacelleClearanceM: tuShape.nacelle.clearance_m, nacelleWidthM: 2.36,
-        clearanceReference: "Оцифрованный чертёж Ту-204-200, docs/TU214_MODEL.md: точность порядка 0,1 м; масса/CG/обжатие стоек не установлены. Подтверждённого эксплуатационного минимума нет." }),
+        clearanceReference: "Высота оси оценена по фронтальной фотографии Ту-214, профиль по чертежу Ту-204-200 (docs/TU214_MODEL.md). Загрузка, центровка и обжатие стоек неизвестны. Подтверждённого эксплуатационного минимума нет." }),
       ...(def.engine.name.startsWith("CFM56-3") && {
         nacelleClearanceM: CLASSIC_COWL.clearanceM, nacelleWidthM: B737_300.engine.nacelleWidthM,
         nacelleLowerRadiusPerWidth: CLASSIC_COWL.lowerRadiusM / B737_300.engine.nacelleWidthM,

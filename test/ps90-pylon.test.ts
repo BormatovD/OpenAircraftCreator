@@ -16,8 +16,8 @@ test("PS-90A pylon has a rounded complete body, a straight high roof and short u
   assert.equal(fairing.userData.fairingProfile, "ps90a");
   const p = fairing.getAttribute("position"), n = fairing.getAttribute("normal"), ix = fairing.index!;
   const { count, sides, nose, fore, seated, aft } = fairing.userData.pylonLoft;
-  assert.ok(aft[0] > wing(.30).x && aft[0] < wing(.40).x, "the lower fairing must extend aft into the wing box");
-  assert.ok(nose < 1 && nose > .2, "the rounded foot must reach forward along the outer inlet crown");
+  assert.ok(aft[0] > wing(.55).x && aft[0] < wing(.70).x, "the lower fairing must extend aft into the wing box");
+  assert.ok(nose > 1.30 && nose < pylon757Tu.ps90a.frontMount[0], "the foot must start on the fan cowl ahead of the front suspension");
   const edges = new Map<string, number>();
   const a = new THREE.Vector3(), b = a.clone(), c = a.clone();
   let volume = 0;
@@ -46,7 +46,7 @@ test("PS-90A pylon has a rounded complete body, a straight high roof and short u
   assert.ok(x > fore && x < seated[0]);
   assert.ok((fore - nose) / (wing(0).x - nose) < .18, "the nose rounding occupies too much of the exposed fairing");
   const last = count * sides;
-  assert.ok(p.getY(last) < wingUpper(.38).y && p.getY(last + sides / 2) > wing(.38).y,
+  assert.ok(p.getY(last) < wingUpper(.66).y && p.getY(last + sides / 2) > wing(.66).y,
     "the aft end must close inside the wing box");
   const { upperSeat } = fairing.userData.pylonLoft;
   const straightRows = Array.from({ length: count + 1 }, (_, i) => i * sides)
@@ -69,13 +69,14 @@ test("PS-90A pylon has a rounded complete body, a straight high roof and short u
   [...segments.map(s => s.geometry), fairing, ...hardware].forEach(g => g.dispose());
 });
 
-test("both Tu-214 variants retain the PS-90A body at BPR and mounting-height endpoints", async () => {
+test("all Tu-214 variants retain the PS-90A body at BPR and mounting-height endpoints", async () => {
   const { AIRCRAFT } = await import("../web/aircraftCatalog.ts");
   const { buildAircraft, installationLimits } = await import("../web/scene/aircraft.ts");
   const { applyDefinition, bypassRatio, nacelleRaise } = await import("../src/levers.ts");
-  for (const id of ["tu214-ps90a", "tu214-ps90a-factory"]) for (const bpr of [4, 15]) {
+  for (const id of ["tu214-ps90a", "tu214-ps90a-factory", "tu214-ps90a-published-limit"]) for (const bpr of [4, 14]) {
     const resized = applyDefinition(AIRCRAFT[id], [bypassRatio(bpr)]);
     const limit = Math.min(.4, Math.floor(installationLimits(resized).raise * 100) / 100);
+    assert.ok(limit >= 0);
     for (const height of new Set([0, limit])) {
       const model = buildAircraft(applyDefinition(resized, [nacelleRaise(height)]));
       const nacelles = model.parts.get("nacelles")!.group.children as THREE.Mesh[];
@@ -106,4 +107,40 @@ test("both Tu-214 variants retain the PS-90A body at BPR and mounting-height end
       model.root.traverse(o => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
     }
   }
+});
+
+test("Ту-214: высота оси и просвет под крылом с обеих сторон", async () => {
+  const { AIRCRAFT } = await import("../web/aircraftCatalog.ts");
+  const { buildAircraft, installationLimits } = await import("../web/scene/aircraft.ts");
+  const { applyReverserMotion } = await import("../web/scene/shapes.ts");
+  const def = AIRCRAFT["tu214-ps90a"];
+  assert.equal(installationLimits(def).reverse,100);
+  const model = buildAircraft(def);
+  const wings = ["wing.box","wing.highLift"].flatMap(id=>model.parts.get(id)!.group.children) as THREE.Mesh[];
+  const skin = (model.parts.get("nacelles")!.group.children as THREE.Mesh[])
+    .filter(m=>m.geometry.userData.installationRole==="skin");
+  const material = new THREE.MeshBasicMaterial({side:THREE.DoubleSide});
+  for(const m of [...wings,...skin]) m.material=material;
+  for(const travel of [0,.5,1]){
+    for(const m of skin){
+      const o=m.geometry.userData.reverserOrigin;
+      if(o)applyReverserMotion(m,travel,o);
+    }
+    model.root.updateMatrixWorld(true);
+    for(const side of [-1,1]){
+      const {y,z}=model.engineFlow.origin;
+      assert.ok(Math.abs(y-model.groundY-2.05)<.005);
+      const ray=new THREE.Raycaster(new THREE.Vector3(18,y,side*Math.abs(z)),new THREE.Vector3(0,1,0));
+      let gap=Infinity;
+      for(let x=18;x<20.4;x+=.02){
+        ray.ray.origin.x=x;
+        const under=ray.intersectObjects(wings)[0], crown=ray.intersectObjects(skin).at(-1);
+        if(under&&crown)gap=Math.min(gap,under.distance-crown.distance);
+      }
+      assert.ok(gap>.39 && gap<.63, "axial wing gap "+gap+" at "+travel);
+      if(!travel)assert.ok(Math.abs(gap-.598)<.01);
+    }
+  }
+  material.dispose();
+  model.root.traverse(o=>{if(o instanceof THREE.Mesh)o.geometry.dispose();});
 });

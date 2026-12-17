@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { AircraftDefinition } from "../../src/definition.ts";
-import { cabinOpenings, cabinPanes } from "./features.ts";
+import { drawingSide, cabinOpenings, cabinPanes } from "./features.ts";
 import type { PassengerCabinLayout, PassengerCabinSpec } from "./passengerCabin.ts";
 import { type Feature } from "./shapeSet.ts";
 import { fuselageHalfWidthAt, fuselageSection } from "./shapes.ts";
@@ -84,10 +84,16 @@ function profileCap(points: Point[], positiveX: boolean): THREE.BufferGeometry {
   return mesh(points, THREE.ShapeUtils.triangulateShape(section, []).flat(), !positiveX);
 }
 
-export function buildA320CabinLiner(def: AircraftDefinition, spec: PassengerCabinSpec,
+export function buildCabinLiner(def: AircraftDefinition, spec: PassengerCabinSpec,
   layout: PassengerCabinLayout, add: BuildPiece, print: CabinPrint): void {
   const f = def.fuselage, floor = spec.floorY, start = spec.floorStartX, end = spec.floorEndX;
-  const lower = floor + .84, upper = floor + 1.59, shoulder = floor + 1.79;
+  const reference = def.id === "a320neo";
+  const panesBySide = SIDES.map(side => cabinPanes(def, side)
+    .filter(port => port.x0 > start + .16 && port.x1 < end - .16));
+  const ports = panesBySide.flat();
+  const lower = Math.min(floor + .84, ...ports.map(port => port.y0 - .082));
+  const upper = Math.max(floor + 1.59, ...ports.map(port => port.y1 + .082));
+  const shoulder = Math.max(floor + 1.79, upper + .095);
   const skinCache = new Map<number, Map<number, number>>();
   const skin = (x: number, y: number) => {
     let heights = skinCache.get(x);
@@ -115,9 +121,12 @@ export function buildA320CabinLiner(def: AircraftDefinition, spec: PassengerCabi
   ];
   // In the vestibules the side of the ceiling rises above the header.
   // Keep the sidewall continuous into the reveal, including its swept aft edge.
-  const entries = cabinOpenings(def, 1).filter(d => d.kind === "door");
+  const entriesBySide = SIDES.map(side => cabinOpenings(def, drawingSide(side)).filter(d => d.kind === "door"));
+  const roofScale = reference ? 1 : f.widthM / 3.95;
   const ceiling = (x: number, k: number, side: Side): Point => {
-    const [y, z] = roof[k];
+    const [y, nominalZ] = roof[k];
+    const z = nominalZ * roofScale;
+    const entries = entriesBySide[side === 1 ? 1 : 0];
     if (k >= 3 && k <= 8) for (const d of entries) {
       const t = 1 - THREE.MathUtils.smoothstep(Math.max(d.x0 - x, x - d.x1), .07, .33);
       if (!t) continue;
@@ -131,7 +140,8 @@ export function buildA320CabinLiner(def: AircraftDefinition, spec: PassengerCabi
   };
 
   for (const side of SIDES) {
-    const windows = cabinPanes(def, side).filter(port => port.x0 > start + .16 && port.x1 < end - .16);
+    const windows = panesBySide[side === 1 ? 1 : 0];
+    const entries = entriesBySide[side === 1 ? 1 : 0];
     const wallStations: number[] = [start];
     const fillBand = (a: number, b: number) => {
       if (b - a < 1e-6) return;
@@ -153,7 +163,9 @@ export function buildA320CabinLiner(def: AircraftDefinition, spec: PassengerCabi
     fillBand(x, end);
     add(wallContour(side, wallStations, heightsBelowPorts), "liner", "detailPanel");
     add(wallContour(side, wallStations, heightsAbovePorts), "liner", "detailPanel");
-    for (const d of entries) wallStations.push(d.x0 - .07, d.x1 + .07);
+    for (const d of entries) for (const x of [d.x0 - .07, d.x1 + .07]) {
+      if (x > start && x < end && !wallStations.includes(x)) wallStations.push(x);
+    }
     wallStations.sort((a, b) => a - b);
 
     add(loft(wallStations, roof.length, (x, k) => ceiling(x, k, side), side === -1), "ceiling", "detailPanel");
@@ -228,6 +240,12 @@ export function buildA320CabinLiner(def: AircraftDefinition, spec: PassengerCabi
   }
 
   if (!spec.overheadBin || !layout.rows.length) return;
+  const binSpec = spec.overheadBin;
+  // Preserve the reference moulding on the A320neo. Fit the cross-section and
+  // its fixtures to the other layouts' bin envelope.
+  const binZ = (z: number) => reference ? z : lerp(binSpec.innerZ, binSpec.outerZ, (z - .73) / .745);
+  const binY = (y: number) => floor + (reference ? y : binSpec.bottomY - floor
+    + (y - 1.585) / .602 * (binSpec.topY - binSpec.bottomY));
   const rowStart = layout.rows[0].x0, rowEnd = layout.rows.at(-1)!.x1;
   const exclusions = [...layout.doorZones, ...layout.modules].sort((a, b) => a.x0 - b.x0);
   for (const side of SIDES) {
@@ -243,7 +261,7 @@ export function buildA320CabinLiner(def: AircraftDefinition, spec: PassengerCabi
     for (const [i,row] of layout.rows.entries()) {
       const station = row.x0 + .30;
       if (station >= a && station <= b && b - a > .32 && i < 44)
-        print.row(lerp(a, b, THREE.MathUtils.clamp((station-a)/(b-a), .15, .85)), floor, side, i);
+        print.row(lerp(a, b, THREE.MathUtils.clamp((station-a)/(b-a), .15, .85)), side, i, binY(1.803), binY(1.76), binZ(.749), binZ(.765));
     }
     const bin: Section[] = [
       [2.187, .99], [2.166, .89], [2.117, .81], [2.042, .756], [1.945, .73],
@@ -256,7 +274,7 @@ export function buildA320CabinLiner(def: AircraftDefinition, spec: PassengerCabi
     const body = (x: number, k: number): Point => {
       const [y, z] = bin[k];
       const t = THREE.MathUtils.smoothstep(Math.min(x - a, b - x), 0, rounded);
-      return cross(x, floor + lerp(1.91, y, .94 + .06 * t), lerp(1.03, z, .94 + .06 * t), side);
+      return cross(x, binY(lerp(1.91, y, .94 + .06 * t)), binZ(lerp(1.03, z, .94 + .06 * t)), side);
     };
     add(loft(axial, bin.length, body, side === -1), "overheadBins", "detailPanel");
     for (const x of [a, b]) {
@@ -264,28 +282,28 @@ export function buildA320CabinLiner(def: AircraftDefinition, spec: PassengerCabi
     }
     const x = (a + b) / 2;
     const latch = moulding(.132, .044, .017, 2, .007);
-    latch.rotateX(-side * .23).translate(x, floor + 1.897, side * .728);
+    latch.rotateX(-side * .23).translate(x, binY(1.897), side * binZ(.728));
     add(latch, "overheadBins", "detailDark");
     const release = moulding(.099, .016, .009, 1, .003);
-    release.translate(x, floor + 1.902, side * .717);
+    release.translate(x, binY(1.902), side * binZ(.717));
     add(release, "overheadBins", "detailPanel");
 
     // Under-bin passenger-service units with gaspers, reading lights and grille.
     const unitWidth = Math.min(b - a - .04, .375);
     const unit = moulding(unitWidth, .039, .245, 2, .018);
-    unit.translate(x, floor + 1.580, side * 1.252);
+    unit.translate(x, binY(1.580), side * binZ(1.252));
     add(unit, "serviceStrip", "detailPanel");
     for (const dx of [-.25, 0, .25]) {
       const air = new THREE.CylinderGeometry(.026, .021, .014, 12);
-      air.translate(x + dx * unitWidth, floor + 1.559, side * 1.18);
+      air.translate(x + dx * unitWidth, binY(1.559), side * binZ(1.18));
       add(air, "serviceStrip", "detailDark");
       const lens = new THREE.CylinderGeometry(.015, .016, .008, 12);
-      lens.translate(x + dx * unitWidth, floor + 1.558, side * 1.25);
+      lens.translate(x + dx * unitWidth, binY(1.558), side * binZ(1.25));
       add(lens, "lighting", "detailElectrical");
     }
     for (let slot = -2; slot <= 2; slot++) {
       const grille = new THREE.BoxGeometry(Math.min(.075, unitWidth * .4), .004, .0035);
-      grille.translate(x, floor + 1.559, side * (1.326 + slot * .010));
+      grille.translate(x, binY(1.559), side * binZ(1.326 + slot * .010));
       add(grille, "serviceStrip", "detailDark");
     }
   }

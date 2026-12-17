@@ -19,7 +19,14 @@ const trim: Record<string, string> = {
 const daylightMask = new Uint8Array(2048);
 const apertures = new THREE.DataTexture(daylightMask, daylightMask.length, 1, THREE.RedFormat);
 apertures.magFilter = apertures.minFilter = THREE.LinearFilter;
-export function setCabinDaylight(panes: readonly Feature[]) {
+const daylightHalfWidth = { value: 1.83 };
+const daylightPaneHeight = { value: .676 };
+
+export function setCabinDaylight(panes: readonly Feature[], fuselageWidth = 3.95) {
+  daylightHalfWidth.value = fuselageWidth / 2 - .145;
+  daylightPaneHeight.value = panes.length
+    ? panes.reduce((height, pane) => height + (pane.y0 + pane.y1) / 2, 0) / panes.length
+    : .676;
   const values = daylightMask;
   values.fill(0);
   for (const pane of panes) {
@@ -35,12 +42,12 @@ export function setCabinDaylight(panes: readonly Feature[]) {
 }
 
 const daylight = `
-  float inset = max(0., 1.83 - abs(p.z));
-  float windowBand = exp(-12. * pow(abs(p.y-.676),2.));
+  float inset = max(0., cabinHalfWidth - abs(p.z));
+  float windowBand = exp(-12. * pow(abs(p.y-cabinPaneHeight),2.));
   float opening = texture2D(ports,vec2(p.x/64.,.5)).r;
   float scatter = opening * windowBand * exp(-inset*2.7);
   float crossBeam = texture2D(ports,vec2((p.x-.41*inset)/64.,.5)).r;
-  float offset = abs(p.y-.677+inset*.65);
+  float offset = abs(p.y-cabinPaneHeight+inset*.65);
   float falloff = 1. - smoothstep(.10,.19 + .18 * inset,offset);
   float sun = crossBeam * falloff * smoothstep(.36,1.52,p.z) * (.25 + .75 * smoothstep(.065,.30,inset));
   outgoingLight += diffuseColor.rgb * (vec3(.39,.48,.59)*scatter + vec3(.92,.74,.50)*sun);
@@ -115,11 +122,11 @@ function finishLight(role: string, tone: string) {
   ` + (tone === "detailSeatFabric" || tone === "detailSeatAccent" ? textile : "");
 }
 
-export function neoInteriorFinish(m: THREE.MeshStandardMaterial, role: string, tone: string) {
+export function neoInteriorFinish(m: THREE.MeshStandardMaterial, role: string, tone: string, aircraftId = "a320neo") {
   m.bumpMap = null;
   if (trim[tone]) m.color.set(trim[tone]);
   if (role === "cabinPrint") {
-    m.map = cabinPrintTexture();
+    m.map = cabinPrintTexture(aircraftId);
     m.alphaTest = .33;
     m.color.set(0xffffff);
   }
@@ -141,7 +148,8 @@ export function neoInteriorFinish(m: THREE.MeshStandardMaterial, role: string, t
     m.blendDstAlpha = THREE.OneMinusSrcAlphaFactor;
     m.forceSinglePass = true;
   }
-  const receivesDaylight = role === "liner" || (role === "seats" && tone.startsWith("detail")) || role === "cabinPrint" || role === "floor";
+  const receivesDaylight = tone.startsWith("detail") &&
+    (role === "liner" || role === "seats" || role === "cabinPrint" || role === "floor");
   const light = finishLight(role, tone) + (receivesDaylight ? daylight : "");
   if (!light) return;
   m.customProgramCacheKey = () => light;
@@ -149,8 +157,12 @@ export function neoInteriorFinish(m: THREE.MeshStandardMaterial, role: string, t
     shader.vertexShader = "varying vec3 p;\n" + shader.vertexShader.replace(
       "#include <begin_vertex>", "#include <begin_vertex>\n p = position;");
     if (tone === "cockpitGlass") shader.uniforms.cruiseBlend = cruiseBlend;
-    if (receivesDaylight) shader.uniforms.ports = { value: apertures };
-    const header = (tone === "cockpitGlass" ? "uniform float cruiseBlend;\n" : "") + (receivesDaylight ? "uniform sampler2D ports;\n" : "");
+    if (receivesDaylight) {
+      shader.uniforms.ports = { value: apertures };
+      shader.uniforms.cabinHalfWidth = daylightHalfWidth;
+      shader.uniforms.cabinPaneHeight = daylightPaneHeight;
+    }
+    const header = (tone === "cockpitGlass" ? "uniform float cruiseBlend;\n" : "") + (receivesDaylight ? "uniform sampler2D ports;\nuniform float cabinHalfWidth;\nuniform float cabinPaneHeight;\n" : "");
     shader.fragmentShader = header + "varying vec3 p;\n" + shader.fragmentShader.replace(
       "#include <opaque_fragment>", light + "\n#include <opaque_fragment>" +
         (role === "panes" ? "\ngl_FragColor.a = 0.;" : ""));

@@ -95,6 +95,8 @@ export function doorTrim(
   cy: number,
   inside: (x: number, y: number) => number,
   add: (parts: THREE.BufferGeometry[], finish: string, role: string) => void,
+  scaleX=1,
+  scaleY=1,
 ): void {
   const y0 = cy - (exit ? .597 : aft ? .978 : .9925);
 
@@ -102,8 +104,8 @@ export function doorTrim(
     for (const geometry of pieces) {
       const positions = geometry.getAttribute("position");
       for (let i = 0; i < positions.count; i++) {
-        const x = cx + positions.getX(i);
-        const y = y0 + positions.getY(i);
+        const x = cx + positions.getX(i)*scaleX;
+        const y = cy + (y0-cy+positions.getY(i))*scaleY;
         positions.setXYZ(i, x, y, inside(x, y) - side * positions.getZ(i));
       }
       const indices = geometry.getIndex()!;

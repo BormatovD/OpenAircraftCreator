@@ -65,13 +65,13 @@ export const pylon757Tu = {
     // Photographic Tu-214 outline: a slim rounded foot grows aft along the
     // crown to a nearly straight high roof and short upper-wing saddle. Scene fit
     // parameters, not published pylon dimensions.
-    noseX: .72,
+    noseX: 1.52,
     shoulderX: 3.80,
     noseRise: .52,
     shoulderRise: .60,
     halfWidth: .18,
     upperWingFraction: .14,
-    aftWingFraction: .38,
+    aftWingFraction: .66,
     // PS-90A has forward, middle, and rear support zones. The rear three-link
     // suspension carries direct/reverse thrust; the rear bracket reaches the
     // Tu pylon beam through a paired tie-rod connection.

@@ -31,6 +31,8 @@ export interface PylonSpec {
   hingeStations: readonly number[];
   cowlTieBarX?: number;
   cowlHingeBeam?: boolean;
+  flushCowlHardware?: boolean;
+  inboardCowlStrake?: boolean;
   cowlPanels?: "halves" | "quarters" | "undivided";
   coreHingeStations?: readonly number[];
   coreLatchStations?: readonly number[];
@@ -134,7 +136,7 @@ function join(geoms: THREE.BufferGeometry[], role: string, tone: string, name = 
 
 export function installationGeometry(spec: PylonSpec, segments: NacelleSegment[], kx: number, kr: number,
   wing: (chord: number) => THREE.Vector3, existingFairing?: THREE.BufferGeometry,
-  wingUpper: (chord: number) => THREE.Vector3 = wing, wingAtOffset?: PylonWingSkin) {
+  wingUpper: (chord: number) => THREE.Vector3 = wing, wingAtOffset?: PylonWingSkin, aircraftSide: -1 | 1 = 1) {
   // Work in installed metres about the inlet centre, +X aft, +Y up.
   const skin = skinDatum(segments.find(s => s.id === "fanCowl")!.geometry);
   const le = wing(0), aft = wing(spec.aftWingFraction);
@@ -231,7 +233,9 @@ export function installationGeometry(spec: PylonSpec, segments: NacelleSegment[]
     const fore = Math.min(nose + .78 * kx, lerp(nose, upperSeat.x, .16));
     const noseTop = outerCrown(nose) + .018 * kr;
     const seatY = upperSeat.y - .018 * kr;
-    const foreTop = Math.max(noseTop + .025 * kr, lerp(noseTop, seatY, .63));
+    // The foot starts on the fan case. Its wedge runs aft into the
+    // leading edge, rather than forming a blunt vertical inlet fin.
+    const foreTop = Math.max(noseTop + .025 * kr, lerp(noseTop, seatY, .22));
     const roofSlope = (seatY - foreTop) / (upperSeat.x - fore);
     const fractionAt = (x: number) => clamp((x - upperSeat.x) / (aft.x - upperSeat.x), 0, 1) * spec.aftWingFraction;
     const buried = (f: number) => lerp(wingUpper(f).y, wing(f).y, .55);
@@ -251,23 +255,36 @@ export function installationGeometry(spec: PylonSpec, segments: NacelleSegment[]
         lerp(line, buried(f), smoothstep(f, 0, upperFraction)));
     };
     const lower = (x: number) => {
-      const liftStart = Math.max(spec.rearMount[0] * kx, shoulder);
-      const endFloor = buried(spec.aftWingFraction) - .016 * kr;
-      return lerp(outerCrown(x) - .018 * kr, endFloor, smoothstep(x, liftStart, aft.x));
+      const joint = spec.rearMount[0]*kx;
+      if(x<=joint || aft.x<=joint) return outerCrown(x)-.018*kr;
+      // The load-bearing beam ends inside the box. A shallow canoe
+      // continues under the wing beyond the exhaust lip.
+      const t=clamp((x-joint)/(aft.x-joint),0,1);
+      const f=fractionAt(x);
+      const start=outerCrown(joint)-.018*kr;
+      const under=wing(f).y;
+      const trailing=lerp(under-.14*kr, buried(f)-.016*kr, smoothstep(t,.68,1));
+      return lerp(start,trailing,smoothstep(t,0,.79));
     };
     for (let i = 0; i <= count; i++) {
       // Cosine station spacing resolves both rounded leading and trailing ends.
       const t = .5 - .5 * Math.cos(Math.PI * i / count), x = lerp(nose, aft.x, t);
       const roof = upper(x), floor = Math.min(roof - .012 * kr, lower(x));
       const noseBlend = Math.sqrt(Math.max(0, 1 - (1 - clamp((x - nose) / (.70 * kx), 0, 1)) ** 2));
-      const tailBlend = 1 - .92 * smoothstep(x, seated.x, aft.x);
+      const tailBlend = 1 - .92 * smoothstep(x, lerp(seated.x,aft.x,.38), aft.x);
       const width = halfWidth * (.045 + .955 * noseBlend) * tailBlend;
       for (let j = 0; j < sides; j++) {
         const a = 2 * Math.PI * j / sides, cy = Math.cos(a), sz = Math.sin(a);
-        const z = width * Math.sign(sz) * Math.abs(sz) ** .72;
-        const across = Math.sqrt(Math.max(0, outerCrown(x) ** 2 - z ** 2)) - outerCrown(x);
-        const y = lerp(floor + across * (1 - smoothstep(x, seated.x, aft.x)), roof,
-          .5 + .5 * Math.sign(cy) * Math.abs(cy) ** .72);
+        const shoe=1+.22*smoothstep(-cy,.38,.95);
+        const z=width*shoe*Math.sign(sz)*Math.abs(sz)**.39;
+        const crown=outerCrown(Math.min(x,spec.rearMount[0]*kx));
+        const across=Math.sqrt(Math.max(0,crown*crown-z*z))-crown;
+        // Respect local sweep on both sides of the saddle.
+        const edge=wingSkin(0,z,true);
+        const local=clamp((x-edge.x)/(wingSkin(1,z,true).x-edge.x),0,1);
+        const cap=x>edge.x ? Math.min(roof,wingSkin(local,z,true).y-.012*kr) : roof;
+        const y = lerp(floor + across * (1 - smoothstep(x, seated.x, aft.x)), Math.max(floor+.005*kr,cap),
+          .5 + .5 * Math.sign(cy) * Math.abs(cy) ** .56);
         points.push(x, y, z);
         if (i < count) {
           const a0 = i * sides + j, a1 = i * sides + (j + 1) % sides;
@@ -321,7 +338,8 @@ export function installationGeometry(spec: PylonSpec, segments: NacelleSegment[]
     return section;
   };
   const frameY = (x: number) => frameSection(x).y;
-  const beamStart = spec.frontMount[0] * kx, beamEnd = Math.max(aft.x - .09, spec.rearMount[0] * kx);
+  const beamStart = spec.frontMount[0]*kx;
+  const beamEnd = Math.max((spec.fairingProfile==="ps90a"?wing(.38):aft).x-.09,spec.rearMount[0]*kx);
   const beam: THREE.BufferGeometry[] = [];
   for (let i = 0; i < 8; i++) {
     const x0 = lerp(beamStart, beamEnd, i / 8), x1 = lerp(beamStart, beamEnd, (i + 1) / 8);
@@ -467,7 +485,8 @@ export function installationGeometry(spec: PylonSpec, segments: NacelleSegment[]
     hardware.push(join(rods, "thrustLinks", "detailSteel"));
   }
   const fan = segments.find(s => s.id === "fanCowl")!.geometry;
-  hardware.push(...cowlFittings(fan, kx, kr, halfWidth, spec.hingeStations, spec.latchStations, spec.cowlPanels, spec.cowlTieBarX, spec.cowlHingeBeam));
+  hardware.push(...cowlFittings(fan, kx, kr, halfWidth, spec.hingeStations, spec.latchStations, spec.cowlPanels, spec.cowlTieBarX, spec.cowlHingeBeam, spec.flushCowlHardware));
+  if (spec.inboardCowlStrake) hardware.push(inboardCowlStrake(skin, kx, kr, aircraftSide));
   const core = segments.find(s => s.id === "coreCowl");
   if (core && spec.coreHingeStations) {
     const fittings = cowlFittings(core.geometry, kx, kr, halfWidth, spec.coreHingeStations, spec.coreLatchStations ?? [], "halves");
@@ -479,7 +498,7 @@ export function installationGeometry(spec: PylonSpec, segments: NacelleSegment[]
 }
 
 function cowlFittings(fan: THREE.BufferGeometry, kx: number, kr: number, halfWidth: number, hingeStations: readonly number[],
-  latchStations: readonly number[], layout: PylonSpec["cowlPanels"], tieBar?: number, continuousHinge?: boolean) {
+  latchStations: readonly number[], layout: PylonSpec["cowlPanels"], tieBar?: number, continuousHinge?: boolean, flush = false) {
   const parts: THREE.BufferGeometry[] = [];
   const skin = skinDatum(fan);
 
@@ -490,16 +509,20 @@ function cowlFittings(fan: THREE.BufferGeometry, kx: number, kr: number, halfWid
     return v(x, Math.cos(angle) * r, Math.sin(angle) * r);
   }
   const seams: THREE.BufferGeometry[] = [];
+  // On the 737NG the joints and lower latches sit nearly flush. Fit their
+  // relief to the existing shell, whose lowest surface defines ground clearance.
+  const seamRadius = flush ? .0025 : .006;
+  const seamInset = flush ? -.004 : .003;
   for (const x of [minX + .006 * kx, maxX - .006 * kx]) {
     // Use a continuous, low relief ring on the actual section, including the Classic belly.
-    const pts = Array.from({ length: 65 }, (_, i) => point(x, -Math.PI + i * 2 * Math.PI / 64, .003));
+    const pts = Array.from({ length: 65 }, (_, i) => point(x, -Math.PI + i * 2 * Math.PI / 64, seamInset));
     const curve = new THREE.CurvePath<THREE.Vector3>();
     for (let i = 1; i < pts.length; i++) curve.add(new THREE.LineCurve3(pts[i - 1], pts[i]));
-    seams.push(new THREE.TubeGeometry(curve, 64, .006 * kr, 5, true));
+    seams.push(new THREE.TubeGeometry(curve, 64, seamRadius * kr, 5, true));
   }
   for (const a of layout === "undivided" ? [] : layout === "quarters" ? [0, Math.PI, Math.PI / 2, -Math.PI / 2] : [0, Math.PI]) {
-    const pts = Array.from({ length: 9 }, (_, i) => point(lerp(minX, maxX, i / 8), a, .004));
-    seams.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 12, .006 * kr, 5, false));
+    const pts = Array.from({ length: 9 }, (_, i) => point(lerp(minX, maxX, i / 8), a, flush ? seamInset : .004));
+    seams.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 12, seamRadius * kr, 5, false));
   }
   parts.push(join(seams, "doorSeam", "detailDark"));
   const hinges: THREE.BufferGeometry[] = [];
@@ -523,9 +546,48 @@ function cowlFittings(fan: THREE.BufferGeometry, kx: number, kr: number, halfWid
   const latches: THREE.BufferGeometry[] = [];
   for (const ax of latchStations) {
     const x = ax * kx;
-    const center = point(x, Math.PI, .012);
-    latches.push(new THREE.BoxGeometry(.080 * kx, .022 * kr, .125 * kr).translate(center.x, center.y, 0));
+    const center = point(x, Math.PI, flush ? -.007 : .012);
+    latches.push(new THREE.BoxGeometry(.080 * kx, (flush ? .010 : .022) * kr, .125 * kr)
+      .translate(center.x, center.y, 0));
   }
   if (latches.length) parts.push(join(latches, "doorLatch", "detailSteel"));
   return parts;
+}
+
+// Boeing 737NG ATA 71-11-00 places the vortex control device on the inboard
+// fan cowl only. Fit the root to the cowl; planform dimensions are estimated.
+// https://fliphtml5.com/ognnl/jeat/B737_NG_B1%3AB2%28CFM56%29_-_ATA_70-80/22/
+function inboardCowlStrake(skin: ReturnType<typeof skinDatum>, kx: number, kr: number, aircraftSide: -1 | 1) {
+  const sections = [
+    // Axial station, clock angle and projection off the skin.
+    [.68, 1.08, .01], [.79, 1.07, .048], [1.01, 1.04, .135],
+    [1.39, .99, .205], [1.72, .96, .18], [1.97, .94, .012],
+  ] as const;
+  const contour = ([station, clock, projection]: typeof sections[number]) => {
+    const x = station * kx;
+    const corner = (angle: number, height: number) => {
+      const signedAngle = -aircraftSide * angle;
+      const radius = skin(x, signedAngle) + height * kr;
+      return [x, Math.cos(signedAngle) * radius, Math.sin(signedAngle) * radius];
+    };
+    return [corner(clock - .024, -.009), corner(clock - .004, projection),
+      corner(clock + .004, projection), corner(clock + .024, -.009)].flat();
+  };
+  const indices = [0, 1, 2, 0, 2, 3];
+  for (let section = 1; section < sections.length; section++) for (let corner = 0; corner < 4; corner++) {
+    const a = (section - 1) * 4 + corner, b = (section - 1) * 4 + (corner + 1) % 4;
+    indices.push(a, a + 4, b + 4, a, b + 4, b);
+  }
+  const end = (sections.length - 1) * 4;
+  indices.push(end, end + 2, end + 1, end, end + 3, end + 2);
+  if (aircraftSide === -1) for (let i = 0; i < indices.length; i += 3) {
+    [indices[i + 1], indices[i + 2]] = [indices[i + 2], indices[i + 1]];
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(sections.flatMap(contour), 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  geometry.name = "cfm56-7b-vortex-control-device";
+  geometry.userData.installationRole = "doorStrake";
+  return geometry;
 }

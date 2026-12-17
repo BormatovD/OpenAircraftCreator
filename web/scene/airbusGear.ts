@@ -175,7 +175,10 @@ export function airbusMainDoors(g: Gear, side: Side, pivot: THREE.Vector3, lower
       // From the centre hinge outwards the panel initially follows the
       // centre-section skin with a level tangent at the symmetry plane. The
       // wheel envelope takes over before even the inboard sidewall can enter.
-      const blend = THREE.MathUtils.smoothstep(z, .10, Math.max(.16, axleZ - g.mainR - .08));
+      // The larger A321 tyre leaves less span for the transition. Start
+      // just outside the hinge return, keeping the same clearance at the tyre.
+      const endBlend = Math.max(.16, axleZ - g.mainR - .08);
+      const blend = THREE.MathUtils.smoothstep(z, Math.min(.10, Math.max(hingeZ+.02, endBlend-.16)), endBlend);
       return THREE.MathUtils.lerp(lower(station, z), wheelSkin(station, z), blend);
     }
     // Beyond the complete tyre envelope there is room for a tangent cubic,
@@ -196,7 +199,7 @@ export function airbusMainDoors(g: Gear, side: Side, pivot: THREE.Vector3, lower
     return THREE.MathUtils.lerp(straightSkin(station, fixedEnd + seam), hingeSkin(station, z), blend);
   };
   const main = panel("main-body-door", "a320", side, x - forwardReach, x + reach, hingeZ,
-    fixedStart - seam, bodySkin, "sequence", 90, [18, 64]);
+    fixedStart - seam, bodySkin, "sequence", 90, [18, g.mainR > .60 ? 112 : 64]);
 
   // Body door spans the wheel; the narrower fixed fairing runs along the
   // exposed leg, then the wing fairing bridges the last span to the hinge.

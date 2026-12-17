@@ -33,7 +33,7 @@ test("PS-90A Tu-214 cascade window and blockers move at 0/50/100 percent on both
   }
 
   for (const side of [-1,1] as const) {
-    const origin = new THREE.Vector3(14.25,-2.84,side * 6.52);
+    const origin = new THREE.Vector3(14.25,-2.34,side * 6.52);
     const meshes = parts.filter(p => p.id === "reverser").map(p => {
       const geometry = p.geometry.clone().translate(origin.x,origin.y,origin.z);
       return new THREE.Mesh(geometry,material);

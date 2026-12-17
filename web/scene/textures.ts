@@ -9,7 +9,7 @@ import { type Livery, stripeY } from "./livery.ts";
 import { canvasLettering, type DemonstratorLivery, type PaintPoint, type PaintSide } from "./liveryArtwork.ts";
 import { S } from "./shapeSet.ts";
 import { type FuselageShape, fuselageSection, modelX, sectionV } from "./shapes.ts";
-import { cabinOpenings, cabinPanes, cargoOpenings } from "./features.ts";
+import { drawingSide, cabinOpenings, cabinPanes, cargoOpenings } from "./features.ts";
 
 const WINDOW = "#1b2733";
 const SEAM_DEFAULT = "rgba(20,30,40,0.6)";
@@ -210,7 +210,7 @@ export function fuselageTexture(def: AircraftDefinition, livery: Livery | null =
     map.wrapT=THREE.RepeatWrapping;
     return map;
   }
-  const separate=def.id==="a320neo"&&surface==="body";
+  const separate=surface==="body";
   // Кольцевые стыки и продольные нахлёсты обшивки.
   g.strokeStyle = PANEL_LINE;
   g.lineWidth = 2;
@@ -245,7 +245,7 @@ export function fuselageTexture(def: AircraftDefinition, livery: Livery | null =
     drawSegment();
   }
   // Для A320 — правый борт по Airbus AC 2-7-0, рис. 003-A01.
-  if(!separate) for (const d of cargoOpenings(def)) hatch(d.x0, d.x1, d.y0, d.y1, a320 || tu214 ? -1 : 1, SEAM);
+  if(!separate) for (const d of cargoOpenings(def)) hatch(d.x0, d.x1, d.y0, d.y1, -1, SEAM);
   // Лючки обслуживания: кислород и наземное питание слева у носа, вода и дренаж сзади.
   for (const [x0, w, y0, y1, sd] of [
     [3.6, 0.35, -1.3, -1.0, -1],
@@ -263,8 +263,8 @@ export function fuselageTexture(def: AircraftDefinition, livery: Livery | null =
 
   for (const side of [1, -1] as const) {
     // With x aft and y up, the port side seen with the nose pointing left is +z.
-    const cabinSide = tu214 ? (side === 1 ? -1 : 1) : side;
-    const placed = cabinPanes(def, cabinSide);
+    const cabinSide = drawingSide(side);
+    const placed = cabinPanes(def, side);
     const openings = cabinOpenings(def, cabinSide);
     for (const w of placed) {
       if(separate && openings.some(d=>w.x0>=d.x0 && w.x1<=d.x1)) continue;

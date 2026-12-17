@@ -216,10 +216,10 @@ export function wingtipLights(tipLe: THREE.Vector3, tipChord: number): { side: 1
   const out: { side: 1 | -1; fit: Fitting }[] = [];
   for (const side of [1, -1] as const) {
     const nav = new THREE.SphereGeometry(0.08, 12, 8);
-    nav.translate(tipLe.x + 0.15, tipLe.y, side * (tipLe.z + 0.05));
-    out.push({ side, fit: { geometry: nav, tone: side === 1 ? "nav-green" : "nav-red" } });
+    nav.scale(1.35,.61,.67).translate(tipLe.x + 0.15, tipLe.y, side * tipLe.z);
+    out.push({ side, fit: { geometry: nav, tone: side === 1 ? "nav-red" : "nav-green" } });
     const strobe = new THREE.SphereGeometry(0.06, 12, 8);
-    strobe.translate(tipLe.x + tipChord * 0.85, tipLe.y + 0.02, side * (tipLe.z + 0.03));
+    strobe.scale(1,.66,.85).translate(tipLe.x + tipChord * 0.85, tipLe.y + 0.02, side * tipLe.z);
     out.push({ side, fit: { geometry: strobe, tone: "strobe" } });
   }
   return out;
