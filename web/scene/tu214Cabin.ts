@@ -3,6 +3,9 @@ import { buildPassengerCabin, type PassengerCabinSpec } from "./passengerCabin.t
 import { S } from "./shapeSet.ts";
 import { modelX } from "./shapes.ts";
 
+// Joint between the flight deck and the vestibule, ahead of the 1L jamb at 4.12 m.
+export const TU214_ENTRY_X = 4;
+
 /** UIGA figure 12 establishes room types and service zoning, not the LOPA of
  * these 194/210-seat presets. Room sizes/stations are an explicitly schematic
  * adaptation; see docs/aggregates/tu214-cabin.md. Both weight profiles share it. */
@@ -16,7 +19,7 @@ export function tu214CabinSpec(def: AircraftDefinition): PassengerCabinSpec {
     floorY: floor,
     firstRowX: 5.40,
     lastRowEndX: aftDoor - 1.48,
-    floorStartX: 3.12,
+    floorStartX: TU214_ENTRY_X,
     floorEndX: aftDoor + 1.91,
     aisleWidthM: .58,
     seatOuterZ: 1.73,
@@ -24,8 +27,8 @@ export function tu214CabinSpec(def: AircraftDefinition): PassengerCabinSpec {
     doorClearanceM: .10,
     minimumPitchM: .68,
     modules: [
-      { role: "lavatory", x0: 3.12, x1: 4.00, z0: .43, z1: 1.67 },
-      { role: "galley", x0: 3.12, x1: 4.00, z0: -1.67, z1: -.43 },
+      { role: "lavatory", x0: 5.14, x1: 6.02, z0: .43, z1: 1.67 },
+      { role: "galley", x0: 5.14, x1: 6.02, z0: -1.67, z1: -.43 },
       ...([-1, 1] as const).flatMap(side => {
         const z0 = side === 1 ? .43 : -1.70, z1 = side === 1 ? 1.70 : -.43;
         return [

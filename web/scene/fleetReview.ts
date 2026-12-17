@@ -176,6 +176,7 @@ export function inspectFleet(model:AircraftModel,renderer:THREE.WebGLRenderer,sc
       const d=doors.find(d=>d.id===detail.value)!;
       target.set(d.cx-(d.cargo||d.exit?0:.22),d.cy,d.pivot.z+d.side*.2);
       dir.set(d.cargo?-1:d.exit?-.36:.72,d.cargo?-.4:d.exit?.38:.10,d.side);
+      if(model.aircraftId.startsWith("tu214") && (d.id==="1L"||d.id==="1R"))dir.set(-.65,.06,d.side);
       extent=Math.max(d.height*1.52,(d.width+1.94)/camera.aspect);
     }else{
       const bounds=visibleBounds();
@@ -198,6 +199,7 @@ export function inspectFleet(model:AircraftModel,renderer:THREE.WebGLRenderer,sc
       if(view==="engine"){
         if(detail.value==="installed")dir.set(-.23,-.27,1);
         else if(detail.value==="mount")dir.set(-.54,.46,1);
+        else if(detail.value==="core" && model.aircraftId.startsWith("tu214"))dir.set(-.38,-.16,1);
         else dir.set(-1.3,.21,1);
       }
       if(view==="exterior")dir.set(-.65,.24,1);

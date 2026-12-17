@@ -48,6 +48,7 @@ import type { PassengerCabinLayout } from "./passengerCabin.ts";
 import { fleetApu, fleetApuVariantFor, cutFleetApuOpenings } from "./fleetApu.ts";
 import { tu214Apu, cutTu214ApuOpenings } from "./tu214Apu.ts";
 import { fuselageFittings, wingtipLights } from "./fittings.ts";
+import { ps90aStructures } from "./ps90CoreStructure.ts";
 import { avionicsRack, instrumentPanel, electricalBay, hydraulicBay, airConditioningPacks, fuelDetails, engineAccessories } from "./systemDetails.ts";
 import { type AircraftDefinition, aeroSpanM } from "../../src/definition.ts";
 import {
@@ -935,6 +936,11 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
     ...e.architecture,
     gearbox: e.cycle.gearbox,
   }, { spinnerX, lengthK, radiusK });
+  if (ps90a) {
+    const shell = pieces.findIndex(p => p.tone === "casing" && !p.geometry.name);
+    if (shell >= 0) pieces.splice(shell, 1)[0].geometry.dispose();
+    pieces.push(...ps90aStructures(engineBareLength, engineFlow.layout.coreRadiusM, { spinnerX, lengthK, radiusK }));
+  }
   for (const side of [1, -1] as const) {
     const basePos = engineFlow.origin.clone();
     basePos.z *= side;
@@ -943,6 +949,7 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
       g.userData = { ...p.geometry.userData, side, tone: p.tone, spin: p.spin, offset: p.offset, basePos };
       engineGeoms.push(g);
     }
+    if (ps90a) continue;
     // Внешние кольца ядра, коллектор подачи и коробка приводов — неподвижные детали.
     for (const accessory of engineAccessories(engineBareLength, engineFlow.layout.coreRadiusM, !e.architecture.combustor && !isFleetStyle(style))) {
       accessory.userData = { side, tone: accessory.userData.tone, spin: null, offset: v3(0, 0, 0), basePos };

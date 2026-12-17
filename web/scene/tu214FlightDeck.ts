@@ -1,3 +1,4 @@
+import { TU214_ENTRY_X } from "./tu214Cabin.ts";
 import * as THREE from "three";
 import { cockpitWallPoint, facetedFlightDeckShell } from "./facetedFlightDeckShell.ts";
 import { deckMeshes, deckSurface, type FlightDeck } from "./flightDeckMesh.ts";
@@ -51,13 +52,14 @@ function pilotSideConsoles(fuselage: FuselageShape): THREE.BufferGeometry[] {
         surface(x - length / 2, inset - width / 2, rise), surface(x + length / 2, inset - width / 2, rise),
         surface(x + length / 2, inset + width / 2, rise), surface(x - length / 2, inset + width / 2, rise),
       ], tone);
-    const fore = 2.41, aft = 3.45;
+    const fore = 2.41, aft = side < 0 ? 3.04 : 3.45;
     const front = surface(fore, .292), rear = surface(aft, .358);
     geometry.push(deckSurface([surface(fore, .075), surface(aft, .076), rear, front], "cockpitTuPanel"));
     geometry.push(deckSurface([front, rear, cockpitWallPoint(fuselage, aft, FLOOR_Y, side, .226),
       cockpitWallPoint(fuselage, fore, FLOOR_Y, side, .19)], "cockpitTuTrim"));
 
     for (const x of [2.56, 2.83, 3.147]) {
+      if (x + .109 > aft) continue;
       geometry.push(tile(x, .186, .218, .156, .007, "cockpitTuTrim"));
       for (const [j, inset] of [.143, .182, .221].entries()) {
         geometry.push(tile(x - .045, inset, .022, .028, .009, j === 0 ? "cockpitAmber" : "cockpitTuGrip"));
@@ -74,7 +76,7 @@ function pilotSideConsoles(fuselage: FuselageShape): THREE.BufferGeometry[] {
 
 export function tu214FlightDeck(fuselage: FuselageShape): FlightDeck {
   const { frames, liner, floor } = facetedFlightDeckShell(fuselage, {
-    floorY: FLOOR_Y, aftX: 4.46, aftTopY: 1.381, aftSillY: .445,
+    floorY: FLOOR_Y, aftX: TU214_ENTRY_X, aftTopY: 1.381, aftSillY: .445,
     centerCoaming: [1.961, .420], outboardCoaming: [2.26, .374, 1.086],
     frame: "cockpitTuLiner", trim: "cockpitTuGrip", wall: "cockpitTuPanel", floor: "cockpitTuFloor",
   });
@@ -92,8 +94,8 @@ export function tu214FlightDeck(fuselage: FuselageShape): FlightDeck {
       ...deckMeshes("seats", seats),
       ...deckMeshes("yokes", yokes),
       ...deckMeshes("pedestal", [...pedestal, ...pilotSideConsoles(fuselage)]),
-      ...deckMeshes("engineer", tu214EngineerStation()),
-      ...deckMeshes("engineerSeat", tu214CockpitSeat(4.10, -.375)),
+      ...deckMeshes("engineer", tu214EngineerStation().map(g => g.translate(-.44, 0, .03))),
+      ...deckMeshes("engineerSeat", tu214CockpitSeat(0, 0).map(g => g.rotateY(-Math.PI / 2).translate(3.71, 0, -.045))),
       ...deckMeshes("floor", floor),
       ...deckMeshes("windowFrame", frames),
       ...deckMeshes("liner", [...liner, ...overheadPanel()]),
