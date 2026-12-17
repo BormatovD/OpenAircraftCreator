@@ -2024,8 +2024,8 @@
     "inlet_x": 14.25,
     "ref_length_m": 6.15,
     "axis_z": 6.52,
-    "axis_y": -2.84,
-    "clearance_m": 0.37
+    "axis_y": -2.34,
+    "clearance_m": 0.87
   },
   "groundY": -4.39,
   "gear": {

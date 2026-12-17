@@ -10,7 +10,7 @@
 #fleet-review canvas{display:block;cursor:grab;touch-action:none;min-height:0}
 #fleet-review input{width:min(42vw,360px);accent-color:#116395}
 #fleet-review output{min-width:42px;font-variant-numeric:tabular-nums}
-#fleet-review [hidden]{display:none}
+#fleet-review [hidden]{display:none!important}
 @media(max-width:740px){
  #fleet-review :is(header,nav,footer){gap:3px;padding:4px}
  #fleet-review :is(button,a,select){padding:4px 7px;font-size:13px}

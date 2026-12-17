@@ -624,19 +624,32 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
 
   // Законцовки.
   if (w.tip === "sharklet") {
-    const tipLe = surfacePoint(wingShape(1), 1, 0, true);
-    const sharklet = (side: 1 | -1): SurfaceShape => ({
-      root: v3(tipLe.x, tipLe.y, side * tipLe.z),
-      rootChordM: cTip,
-      tipChordM: cTip * 0.4,
-      semiSpanM: 2.43,
-      leadingEdgeSweepDeg: 38,
-      dihedralDeg: 78,
-      thicknessRoot: 0.09,
-      thicknessTip: 0.08,
-      side,
-    });
-    add("wingtips", both((s) => surfaceGeometry(sharklet(s), 8, 14)), v3(0, -6.5, 0), v3(0, 1.8, 2), false, 4.5);
+    // Span is measured in plan, including the outboard skin. The
+    // Advanced Technology winglet also has a swept lower blade.
+    const max=def.id==="b737-8";
+    const blade=(side:1|-1,lower:boolean)=>{
+      const root=surfacePoint(wingShape(side),1,0,true);
+      const run=aeroSpanM(def)/2-Math.abs(root.z);
+      const height=lower?-1.12:max?2.36:2.40;
+      const tip=lower?.22:cTip*.4;
+      if(lower)root.x+=cTip*.25;
+      const reach=run-tip*.04;
+      const g=surfaceGeometry({
+        root,side,rootChordM:cTip*(lower?.73:1),tipChordM:tip,
+        semiSpanM:Math.abs(height),leadingEdgeSweepDeg:lower?46:38,
+        dihedralDeg:0,thicknessRoot:.09,thicknessTip:.08,
+        spanPath:u=>{
+          const bend=max?.28:.65;
+          const tangent=1+bend-2*bend*u;
+          return {run:reach*u*(1+bend-bend*u),rise:height*u*u,
+            angle:Math.atan2(2*height*u,reach*tangent)};
+        },
+      },26,18);
+      g.name=lower?"max-lower-winglet":max?"max-upper-winglet":"sharklet";
+      return g;
+    };
+    add("wingtips",[...both(s=>blade(s,false)),...(max?both(s=>blade(s,true)):[])],
+      v3(0,-6.5,0),v3(0,1.8,2),false,4.5);
   } else if (w.tip === "blended" && SH.id === "b737") {
     // Rounded single NG winglet. Overall span follows Boeing; height and taper
     // follow the winglet sections of the same -800 template as the wing.
@@ -821,7 +834,7 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
     const localPylon = pg && pylonSpec ? pg.translate(-nacX, -axisY, -side * engZ) : undefined;
     const installation = pylonSpec && installationGeometry(pylonSpec, segments, lengthK, radiusK, wingAt,
       localPylon, ps90a || style === "leap1a" ? u => wingAt(u, true) : undefined,
-      style === "leap1a" ? (u, z, upper) =>
+      ps90a || style === "leap1a" ? (u, z, upper) =>
         surfacePoint(wingShape(side), (engZ + side * z) / wingWidth, u, upper).sub(reverserOrigin) : undefined);
     if (installation && style === "leap1a") {
       const pylon = installation.fairing;
@@ -1241,6 +1254,17 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
   add("electrical.harness", harnessGeometry(harnessStrands), v3(0, 10.5, 0), v3(2, 1.2, -2));
   add("hydraulics", hydraulicBay(mainX - 2.2), v3(0, 6.5, 0), v3(0.5, 1, 1.8));
   add("airConditioning", airConditioningPacks(wingRoot.x + 0.8), v3(0, 6.5, 0), v3(-0.5, 1, -2));
+  // Give the non-Airbus installations the same physical material response.
+  for(const g of apu.internal){
+    const d=g.userData, role=d.apuRole || "";
+    if(d.apuFinish)continue;
+    d.apuFinish=/turbine|combustor-case|exhaust-transition/.test(role)?"hot":
+      /fuel-line|manifold|fitting/.test(role)?"brass":
+      /oil-.*line|cable|terminal/.test(role)?"dark":
+      /flange|collar|rod|bolt|bleed-duct/.test(role)?"steel":
+      /generator|compressor|gearbox/.test(role)?"alloy":
+      d.tone==="detailDark"?"iron":d.tone==="detailPanel"?"paint":"steel";
+  }
   add("apu", [...apu.internal, ...apu.external], v3(4, 4.5, 0), v3(1.5, 1, 1.2));
   const key = cabinKey(def);
   const previousCabin = opts.previous && cabinGeometry.get(opts.previous);

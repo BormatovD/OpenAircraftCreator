@@ -1,9 +1,10 @@
-import { apuFlange } from "./apuFlange.ts";
+import { axle, batch, inletActuator, type ApuTone } from "./apuInstallationHardware.ts";
+import { BOEING_APU_CORE, boeingApuHardware } from "./boeingApuHardware.ts";
 import * as THREE from "three";
 import type { AircraftDefinition } from "../../src/definition.ts";
 import { a320Apu } from "./a320Apu.ts";
 import { useShapes } from "./shapeSet.ts";
-import { type FuselageShape, fuselageHalfWidthAt, fuselageSection, tubeGeometry } from "./shapes.ts";
+import { type FuselageShape, fuselageHalfWidthAt, fuselageSection } from "./shapes.ts";
 
 export interface FleetApuVariant {
   id: "131-9a" | "85-129" | "131-9b" | "331-200er";
@@ -38,6 +39,11 @@ const sources = {
   airbus319: { title: "Airbus AC A319 · 2-12-0, installation", url: "https://mediaassets.airbus.com/pm_38_916_916263-0hxcf0237y.pdf#page=110" },
   airbus321: { title: "Airbus AC A321 · 2-12-0, installation", url: "https://aircraft.airbus.com/sites/g/files/jlcbta126/files/2025-07/AC_A321_20250715.pdf" },
   classic: { title: "Boeing AFM 737-300 · D6-8730, 1/11", url: "https://www.portail-navigabilite.online/espace_inspecteurs/uploads/afm_b737_d6-8730-b-3301-s.pdf" },
+  classicFit: { title: "Field International · GTCP85-129 installation compatibility", url: "https://www.fieldinternational.com/product/fwd-adapter-assy-gtcp-36-280-apu-2/" },
+  boeingTechGuide: { title: "737 Technical Guide · integrated starter-generator and eductor", url: "https://studylib.net/doc/28436291/the-boeing-737-technical-guide" },
+  boeingNgAta49: { title: "Boeing 737 NG ATA 49 · 131-9B envelope and architecture", url: "https://fliphtml5.com/ognnl/euys/B737_NG_B1%3AB2%28CFM56%29_-_ATA_26%2C_28%2C_49/" },
+  honeywellMaxMount: { title: "Honeywell · 131-9B MAX mount fireproofing effectivity", url: "https://www.honeywellaerospace.com/us/en/products-and-services/products/power-and-propulsion/auxiliary-power-units/131-9b-apu-min.view-all" },
+  boeing757Layout: { title: "Boeing ATA 49 · GTCP331-200 external systems", url: "https://rotate.aero/media/kunena/attachments/936/57_67APU_TSM.pdf#page=49" },
   classicNoise: { title: "EASA · 737 Classic TCDSN, Volume 1", url: "https://www.easa.europa.eu/en/downloads/16980/en" },
   boeing131: { title: "Honeywell · 131-9B on NG and MAX", url: "https://www.honeywell.com/us/en/news/press-releases/2023/06/honeywell-upgrade-for-aircraft-auxiliary-power-unit-lowers-fuel-consumption-and-co2-emissions" },
   boeing737: { title: "Boeing 737 FCOM · 7.30.1, APU location", url: "https://toulouse747.com/wp-content/uploads/2018/12/Boeing-B737-700-800-900-Operations-Manual.pdf" },
@@ -56,13 +62,14 @@ export function fleetApuVariantFor(def: AircraftDefinition): FleetApuVariant | n
   }
   if (def.id === "b737-300") return { id: "85-129", name: "Garrett / Honeywell GTCP85-129",
     referenceConfiguration: "737-300 Classic · GTCP85-129 · правый бортовой вход", inspectionSide: "справа",
-    alternatives: ["Honeywell GTCP36-280(B)", "Hamilton Sundstrand APS2000"], sources: [sources.classic, sources.classicNoise], limitations };
+    alternatives: ["Honeywell GTCP36-280(B)", "Hamilton Sundstrand APS2000"], sources: [sources.classic, sources.classicNoise, sources.classicFit], limitations };
   if (["b737-800", "b737-8"].includes(def.id)) return { id: "131-9b", name: "Honeywell 131-9B",
     referenceConfiguration: `${def.id === "b737-8" ? "737 MAX 8" : "737-800 NG"} · 131-9B · правый бортовой вход`, inspectionSide: "справа",
-    alternatives: [], sources: [sources.boeing131, sources.boeing737], limitations };
+    alternatives: [], sources: [sources.boeing131, sources.boeing737, sources.boeingNgAta49, sources.boeingTechGuide, ...(def.id==="b737-8"?[sources.honeywellMaxMount]:[])],
+    limitations: "Эскиз установки. Габарит 131-9B по учебному ATA 49: 1,44 × 0,87 × 0,75 м. Обводы корпуса, навеска, станции и угол открытия приближённые." };
   if (/^b757-200-(rb|pw)$/.test(def.id)) return { id: "331-200er", name: "Garrett / Honeywell GTCP331-200ER",
     referenceConfiguration: "757-200 · GTCP331-200ER · вход справа над стабилизатором", inspectionSide: "сверху справа",
-    alternatives: ["Garrett GTCP331-200A (TCDS, проверить конфигурацию самолёта)"], sources: [sources.easa757, sources.boeing757], limitations };
+    alternatives: ["Garrett GTCP331-200A (TCDS, проверить конфигурацию самолёта)"], sources: [sources.easa757, sources.boeing757, sources.boeing757Layout], limitations };
   return null;
 }
 
@@ -141,41 +148,23 @@ function exhaustDuct(f: FuselageShape, start: number, end: number, radius: numbe
 export function fleetApu(def: AircraftDefinition, f: FuselageShape = def.fuselage,
   variant = fleetApuVariantFor(def)): FleetApuPackage | null {
   if (!variant) return null;
-  const shape = useShapes(def), L = f.lengthM, airbus = variant.id === "131-9a", classic = variant.id === "85-129", b757 = variant.id === "331-200er", max = def.id === "b737-8", ng = def.id === "b737-800";
-  if (airbus) return a320Apu(f,variant);
+  const shape = useShapes(def), L = f.lengthM, classic = variant.id === "85-129", b757 = variant.id === "331-200er", max = def.id === "b737-8", ng = def.id === "b737-800";
+  if (variant.id === "131-9a") return a320Apu(f,variant);
   const tag = `apu-${def.id}`;
   // Offsets are tied to the unchanged rear section, not a percentage of total length.
   const bodyX = L - (b757 ? 3.5 : 3.9);
   const sec = fuselageSection(f, bodyX), y = sec.cy - .03;
-  const radius = b757 ? .39 : classic ? .29 : .34, length = b757 ? 1.34 : classic ? .96 : 1.10;
+  const {length,radius}=BOEING_APU_CORE[variant.id];
   const internal: THREE.BufferGeometry[] = [], external: THREE.BufferGeometry[] = [];
-  const add = (g: THREE.BufferGeometry, suffix: string, role: string, tone: "detailSteel" | "detailDark" | "detailPanel" = "detailSteel") => {
+  const add = (g: THREE.BufferGeometry, suffix: string, role: string, tone: ApuTone = "detailSteel") => {
     internal.push(piece(insideHull(g, f), `${tag}-${suffix}`, role, tone));
   };
-  // Compressor/load-compressor casing, hot section, forward accessory gearbox and generator.
-  add(cylinder(bodyX - length * .22, y, 0, length * .56, radius, radius * .90), "compressor-case", "compressor-case", "detailPanel");
-  add(cylinder(bodyX + length * .24, y, 0, length * .38, radius * .90, radius * .66), "hot-section", "turbine-case");
-  add(cylinder(bodyX + length * .46, y, 0, length * .13, radius * .66, radius * .61), "exhaust-transition", "exhaust-transition", "detailDark");
-  const gearboxX = bodyX - length * .65;
-  add(new THREE.BoxGeometry(.23, radius * 1.65, radius * 1.30).translate(gearboxX, y - .02, 0), "gearbox", "accessory-gearbox", "detailPanel");
-  add(cylinder(gearboxX - .25, y - .07, .09, .38, radius * .47), "generator", "generator");
-  add(cylinder(gearboxX - .20, y + .15, -.15, .26, .073), "fuel-accessory", "fuel-accessory", "detailDark");
-  for (let i = 0; i < 4; i++) {
-    const x = bodyX + length * (-.36 + i * .20);
-    const r = radius * [.975,.94,.91,.78][i];
-    add(apuFlange(x,y,r+.022,.025), `case-flange-${i}`, "case-flange");
-  }
-  add(new THREE.BoxGeometry(.34, .22, .22).translate(gearboxX + .08, y - radius * .7, -.22), "oil-accessory", "oil-accessory", "detailDark");
-  // Schematic support rods terminate well inside the skin; no fabricated mass entries.
-  const mountStations = [[-.40, -1], [-.40, 1], [.38, -1], [.38, 1]];
-  for (const [dx, side] of mountStations) {
-    add(tubeGeometry([new THREE.Vector3(bodyX + dx, y + radius * .55, side * radius * .65),
-      new THREE.Vector3(bodyX + dx - .12, y + radius + .18, side * (radius + .16))], .018), `mount-${side}-${dx}`, "mount");
-  }
+  const gearboxX=boeingApuHardware(variant.id,max,bodyX,y,add);
   const exitStart = bodyX + length * .5, exitEnd = L - .006;
   const tailSec = fuselageSection(f, L - .02), tailOffset = ng ? -tailSec.hh * .28 : 0;
   const outletR = Math.min(b757 ? .27 : classic ? .19 : .23, tailSec.hw * .72, (tailSec.hh - Math.abs(tailOffset)) * .64);
-  const tailDuct = exhaustDuct(f, exitStart, exitEnd, b757 ? .27 : classic ? .19 : .23, -.025, tailOffset, outletR);
+  const initialOffset=y-fuselageSection(f,exitStart).cy;
+  const tailDuct = exhaustDuct(f, exitStart, exitEnd, radius*.615, initialOffset, tailOffset, outletR);
   add(tailDuct, "exhaust-duct", "exhaust-duct");
   // End ring is visible at the existing open fuselage end, never a long protruding pipe.
   const lip = exhaustDuct(f, L - .07, L + .009, outletR, tailOffset, tailOffset, outletR);
@@ -222,12 +211,33 @@ export function fleetApu(def: AircraftDefinition, f: FuselageShape = def.fuselag
   }
   tailFace.computeVertexNormals();
   external.push(piece(tailFace, `${tag}-tail-face`, "tail-face"));
-  const patch = (o: ApuHullOpening, inset: number) => {
+  const patch = (o: ApuHullOpening, inset: number, inner?: number) => {
     const pos: number[] = [], idx: number[] = [], nx = 8, na = 8;
     for (let i = 0; i <= nx; i++) for (let j = 0; j <= na; j++) pos.push(...surface(THREE.MathUtils.lerp(o.x0, o.x1, i / nx), THREE.MathUtils.lerp(o.angle0, o.angle1, j / na), inset).toArray());
     for (let i = 0; i < nx; i++) for (let j = 0; j < na; j++) {
       const a = i * (na + 1) + j, b = a + na + 1;
       idx.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+    if (inner !== undefined) {
+      const area=(nx+1)*(na+1);
+      const shellIndices=idx.slice();
+      for(let i=0;i<=nx;i++) for(let j=0;j<=na;j++)
+        pos.push(...surface(THREE.MathUtils.lerp(o.x0,o.x1,i/nx),THREE.MathUtils.lerp(o.angle0,o.angle1,j/na),inner).toArray());
+      for(let i=0;i<shellIndices.length;i+=3)
+        idx.push(shellIndices[i]+area,shellIndices[i+2]+area,shellIndices[i+1]+area);
+      const rim=(a:number,b:number)=>{
+        const start=pos.length/3;
+        for(const i of [a,b,b+area,a+area]) pos.push(pos[i*3],pos[i*3+1],pos[i*3+2]);
+        idx.push(start,start+1,start+2,start,start+2,start+3);
+      };
+      for(let j=0;j<na;j++){
+        rim(j,j+1);
+        rim(nx*(na+1)+j+1,nx*(na+1)+j);
+      }
+      for(let i=0;i<nx;i++){
+        rim((i+1)*(na+1),i*(na+1));
+        rim(i*(na+1)+na,(i+1)*(na+1)+na);
+      }
     }
     const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals(); return g;
   };
@@ -269,13 +279,34 @@ export function fleetApu(def: AircraftDefinition, f: FuselageShape = def.fuselag
     { ...opening, x1: opening.x0 + frameWidth }, { ...opening, x0: opening.x1 - frameWidth },
     { ...opening, angle1: opening.angle0 + frameAngle }, { ...opening, angle0: opening.angle1 - frameAngle },
   ].entries()) external.push(piece(patch(strip, .012), `${tag}-intake-frame-${i}`, "intake-frame"));
-  const door = piece(patch(opening, .009), `${tag}-intake-door`, "intake-door", "detailPanel");
+  const doorOutline={ x0:opening.x0+.013, x1:opening.x1-.013, angle0:opening.angle0+.012, angle1:opening.angle1-.012 };
+  const door = piece(patch(doorOutline, .009, -.012), `${tag}-intake-door`, "intake-door", "detailPanel");
   const pivot = surface(opening.x1, angle, .009);
   const hinge = surface(opening.x1, opening.angle1).sub(surface(opening.x1, opening.angle0)).normalize();
   // An outward-opening reference pose. Angle is an illustration assumption, not an AMM limit.
-  door.userData.apuDoor = { pivot, axis: hinge, angle: .85 };
-  external.push(door);
+  const travel = b757 ? .98 : max ? .81 : .85;
+  door.userData.apuDoor = { pivot, axis: hinge, angle: travel };
+  const hingeKnuckles=[];
+  const doorRibs=[];
+  for(const u of [.22,.78]){
+    const a=THREE.MathUtils.lerp(doorOutline.angle0,doorOutline.angle1,u);
+    const pin=pivot.clone().addScaledVector(hinge,hinge.dot(surface(opening.x1,a).sub(pivot)));
+    hingeKnuckles.push(axle(pin.clone().addScaledVector(hinge,-.039),pin.clone().addScaledVector(hinge,.039),.014));
+    const at=(x:number)=>surface(x,a,-.017);
+    doorRibs.push(axle(at(doorOutline.x0+.058),at(doorOutline.x1-.04),.011));
+  }
+  external.push(door,piece(batch(hingeKnuckles),`${tag}-intake-hinges`,"intake-hinges"));
+  for (const [i,rib] of doorRibs.entries()) {
+    const reinforcement=piece(rib,`${tag}-intake-door-rib-${i}`,"intake-door-rib","detailPanel");
+    reinforcement.userData.apuDoor={pivot:pivot.clone(),axis:hinge.clone(),angle:travel};
+    external.push(reinforcement);
+  }
   [...internal, ...external].forEach(reflectToStarboard);
+  const starboard=(p:THREE.Vector3)=>p.setZ(-p.z);
+  const driveAngle=opening.angle0+span*.23;
+  inletActuator((g,name,role,tone)=>external.push(piece(g,`${tag}-${name}`,role,tone)),door.userData.apuDoor,
+    starboard(surface(opening.x1+.063,driveAngle,-.19)),
+    starboard(surface(opening.x1-doorLength*.31,driveAngle,-.026)),"intake-actuator");
   const physicalOpening = { ...opening, angle0: Math.PI - opening.angle1, angle1: Math.PI - opening.angle0 };
   const intakePoint = surface(intakeX, angle); intakePoint.z *= -1; outward.z *= -1;
   const target = new THREE.Vector3((intakeX + bodyX) / 2, y, -.16);

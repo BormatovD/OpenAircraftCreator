@@ -32,12 +32,16 @@ export function horizontalTailProfile(def: AircraftDefinition, shapes: ShapeSet,
   const rootReference = shape.te.x0 - shape.le.x0;
   const tipReference = lineAt(shape.te, shape.tipZ) - lineAt(shape.le, shape.tipZ);
   const chordScale = areaM2 / (span * (rootReference + tipReference));
-  const le = (u: number) => x + shape.le.slope * span * u;
+  // Boeing 737 Classic ACAP 2.2.3 distinguishes the 32.18 m body from
+  // the 33.40 m overall envelope. Fit the aft tip, keeping the root on
+  // the tail cone and preserving the stabilizer area and local chords.
+  const sweep=def.id==="b737-300" ? (f.lengthM+1.22-x-tipReference*chordScale)/span : shape.le.slope;
+  const le = (u: number) => x + sweep * span * u;
   const te = (u: number) => le(u) + lerp(rootReference, tipReference, u) * chordScale;
   const root = fuselageSection(f, x + rootReference * chordScale / 2).cy + .10;
   const at = (u: number, stationX: number, h = 0) => new THREE.Vector3(
-    stationX, root + span * u * Math.sin(dihedral) + h * Math.cos(dihedral),
-    side * (span * u * Math.cos(dihedral) - h * Math.sin(dihedral)),
+    stationX, root + span * u * Math.tan(dihedral) + h * Math.cos(dihedral),
+    side * (span * u - h * Math.sin(dihedral)),
   );
 
   // Chordwise locations are fitted to the generic control layout. Keep the

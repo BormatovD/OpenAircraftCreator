@@ -231,7 +231,9 @@ export function installationGeometry(spec: PylonSpec, segments: NacelleSegment[]
     const fore = Math.min(nose + .78 * kx, lerp(nose, upperSeat.x, .16));
     const noseTop = outerCrown(nose) + .018 * kr;
     const seatY = upperSeat.y - .018 * kr;
-    const foreTop = Math.max(noseTop + .025 * kr, lerp(noseTop, seatY, .63));
+    // The foot starts on the fan case. Its wedge runs aft into the
+    // leading edge, rather than forming a blunt vertical inlet fin.
+    const foreTop = Math.max(noseTop + .025 * kr, lerp(noseTop, seatY, .22));
     const roofSlope = (seatY - foreTop) / (upperSeat.x - fore);
     const fractionAt = (x: number) => clamp((x - upperSeat.x) / (aft.x - upperSeat.x), 0, 1) * spec.aftWingFraction;
     const buried = (f: number) => lerp(wingUpper(f).y, wing(f).y, .55);
@@ -251,23 +253,36 @@ export function installationGeometry(spec: PylonSpec, segments: NacelleSegment[]
         lerp(line, buried(f), smoothstep(f, 0, upperFraction)));
     };
     const lower = (x: number) => {
-      const liftStart = Math.max(spec.rearMount[0] * kx, shoulder);
-      const endFloor = buried(spec.aftWingFraction) - .016 * kr;
-      return lerp(outerCrown(x) - .018 * kr, endFloor, smoothstep(x, liftStart, aft.x));
+      const joint = spec.rearMount[0]*kx;
+      if(x<=joint || aft.x<=joint) return outerCrown(x)-.018*kr;
+      // The load-bearing beam ends inside the box. A shallow canoe
+      // continues under the wing beyond the exhaust lip.
+      const t=clamp((x-joint)/(aft.x-joint),0,1);
+      const f=fractionAt(x);
+      const start=outerCrown(joint)-.018*kr;
+      const under=wing(f).y;
+      const trailing=lerp(under-.14*kr, buried(f)-.016*kr, smoothstep(t,.68,1));
+      return lerp(start,trailing,smoothstep(t,0,.79));
     };
     for (let i = 0; i <= count; i++) {
       // Cosine station spacing resolves both rounded leading and trailing ends.
       const t = .5 - .5 * Math.cos(Math.PI * i / count), x = lerp(nose, aft.x, t);
       const roof = upper(x), floor = Math.min(roof - .012 * kr, lower(x));
       const noseBlend = Math.sqrt(Math.max(0, 1 - (1 - clamp((x - nose) / (.70 * kx), 0, 1)) ** 2));
-      const tailBlend = 1 - .92 * smoothstep(x, seated.x, aft.x);
+      const tailBlend = 1 - .92 * smoothstep(x, lerp(seated.x,aft.x,.38), aft.x);
       const width = halfWidth * (.045 + .955 * noseBlend) * tailBlend;
       for (let j = 0; j < sides; j++) {
         const a = 2 * Math.PI * j / sides, cy = Math.cos(a), sz = Math.sin(a);
-        const z = width * Math.sign(sz) * Math.abs(sz) ** .72;
-        const across = Math.sqrt(Math.max(0, outerCrown(x) ** 2 - z ** 2)) - outerCrown(x);
-        const y = lerp(floor + across * (1 - smoothstep(x, seated.x, aft.x)), roof,
-          .5 + .5 * Math.sign(cy) * Math.abs(cy) ** .72);
+        const shoe=1+.22*smoothstep(-cy,.38,.95);
+        const z=width*shoe*Math.sign(sz)*Math.abs(sz)**.39;
+        const crown=outerCrown(Math.min(x,spec.rearMount[0]*kx));
+        const across=Math.sqrt(Math.max(0,crown*crown-z*z))-crown;
+        // Respect local sweep on both sides of the saddle.
+        const edge=wingSkin(0,z,true);
+        const local=clamp((x-edge.x)/(wingSkin(1,z,true).x-edge.x),0,1);
+        const cap=x>edge.x ? Math.min(roof,wingSkin(local,z,true).y-.012*kr) : roof;
+        const y = lerp(floor + across * (1 - smoothstep(x, seated.x, aft.x)), Math.max(floor+.005*kr,cap),
+          .5 + .5 * Math.sign(cy) * Math.abs(cy) ** .56);
         points.push(x, y, z);
         if (i < count) {
           const a0 = i * sides + j, a1 = i * sides + (j + 1) % sides;
@@ -321,7 +336,8 @@ export function installationGeometry(spec: PylonSpec, segments: NacelleSegment[]
     return section;
   };
   const frameY = (x: number) => frameSection(x).y;
-  const beamStart = spec.frontMount[0] * kx, beamEnd = Math.max(aft.x - .09, spec.rearMount[0] * kx);
+  const beamStart = spec.frontMount[0]*kx;
+  const beamEnd = Math.max((spec.fairingProfile==="ps90a"?wing(.38):aft).x-.09,spec.rearMount[0]*kx);
   const beam: THREE.BufferGeometry[] = [];
   for (let i = 0; i < 8; i++) {
     const x0 = lerp(beamStart, beamEnd, i / 8), x1 = lerp(beamStart, beamEnd, (i + 1) / 8);

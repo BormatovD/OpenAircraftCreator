@@ -3,6 +3,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import type { ShapeSet } from "./shapeSet.ts";
 
 import { mainTravelAngle, type GearProfile } from "./gearBay.ts";
+import { fleetBogieDetails, fleetBrakeDetails, fleetStrutDetails, gearCasting } from "./fleetGearDetails.ts";
 
 type Gear = ShapeSet["gear"];
 type Side = -1 | 1;
@@ -30,7 +31,7 @@ function rod(a: THREE.Vector3, b: THREE.Vector3, radius: number, segments = 12) 
 
 // Wheel sections are normal to the axle. The crown sets the exact nominal tyre radius.
 // Tread grooves, brake stack and hub flanges are illustrative at this scale.
-function wheel(radius: number, width: number, center: THREE.Vector3, face: Side, braked: boolean) {
+function wheel(radius: number, width: number, center: THREE.Vector3, face: Side, braked: boolean, profile?: GearProfile) {
   const ring = (profile: [number, number][]) => {
     const geometry = new THREE.LatheGeometry(profile.map(([r, z]) => new THREE.Vector2(r * radius, z * width)), 40);
     geometry.rotateX(Math.PI / 2);
@@ -64,7 +65,7 @@ function wheel(radius: number, width: number, center: THREE.Vector3, face: Side,
   const pieces = [join("tyre", "gearRubber", [casing]), join("wheel-hub", "detailSteel", spokes)];
   if (braked) {
     const inner = center.z - face * .36 * width;
-    const rotors = [-.06, .02, .10].map(offset => {
+    const rotors = profile && profile !== "a320" ? fleetBrakeDetails(radius, width, center, face, profile, rod) : [-.06, .02, .10].map(offset => {
       const z = inner - face * offset * width;
       return rod(v(center.x, center.y, z - .027 * width), v(center.x, center.y, z + .027 * width), radius * .46, 32);
     });
@@ -149,24 +150,32 @@ export function mainLandingGear(g: Gear, side: Side, pivot: THREE.Vector3, groun
   const retract: Retraction = { axis: "x", angle: side * mainTravelAngle(profile, g) };
   const p = (h: number) => v(0, -length * h, 0);
   const axleXs = tandem && g.axleSpacingM ? [-g.axleSpacingM / 2, g.axleSpacingM / 2] : [0];
+  const detail = profile && profile !== "a320" ? fleetStrutDetails(profile, p, gauge, false, -side, rod) : undefined;
   const leg = [
     join("main-strut", "detailPanel", [rod(p(0), p(.66), .142 * gauge, 24), rod(p(.62), p(.68), .165 * gauge, 24),
-    rod(v(-.25 * gauge, 0, 0), v(.25 * gauge, 0, 0), .125 * gauge, 18)]),
-    join("oleo-piston", "detailSteel", [rod(p(.67), p(.98), .10 * gauge, 24)]),
+    rod(v(-.25 * gauge, 0, 0), v(.25 * gauge, 0, 0), .125 * gauge, 18),
+    ...(detail?.structure ?? [])]),
+    join("oleo-piston", "detailSteel", [rod(p(.67), p(.98), .10 * gauge, 24), ...(detail?.chrome ?? [])]),
     forkLinks(length, gauge),
   ];
+  if (detail) leg.push(join("strut-hydraulic-lines", "detailDark", detail.pipes),
+    join("strut-hose-fittings", "detailSteel", detail.mounts));
   if (axleXs.length === 2) {
     const [front, rear] = axleXs;
     const y = -length + .11 * gauge;
+    const bogie = profile && profile !== "a320" ? fleetBogieDetails(profile, front, rear, y, gauge, rod) : undefined;
     leg.push(join("bogie-beam", "detailPanel", [rod(v(front, y, 0), v(rear, y, 0), .115 * gauge, 16),
-    bearing(v(0, y, 0), .145 * gauge, .15 * gauge)]));
+      bearing(v(0, y, 0), .145 * gauge, .15 * gauge), ...(bogie?.beam ?? [])]));
+    if (bogie) leg.push(join("bogie-brake-lines", "detailDark", bogie.lines));
   }
   for (const x of axleXs) {
     const axle = v(x, -length, 0);
-    leg.push(join("axle", "detailSteel", [bearing(axle, .082 * gauge, g.mainWheelGap)]));
-    for (const k of [-1, 1] as const) leg.push(...wheel(g.mainR, g.mainTireW, v(x, -length, k * g.mainWheelGap), k, true));
+    const collars: THREE.BufferGeometry[] = detail ? [bearing(axle, .103 * gauge, .075 * gauge)] : [];
+    if (detail && axleXs.length === 1) collars.push(gearCasting(axle, .23 * gauge, .22 * gauge, .24 * gauge, .035 * gauge));
+    leg.push(join("axle", "detailSteel", [bearing(axle, .082 * gauge, g.mainWheelGap), ...collars]));
+    for (const k of [-1, 1] as const) leg.push(...wheel(g.mainR, g.mainTireW, v(x, -length, k * g.mainWheelGap), k, true, profile));
   }
-  const bogieNames = new Set(["bogie-beam", "axle", "tyre", "wheel-hub", "wheel-brake"]);
+  const bogieNames = new Set(["bogie-beam", "bogie-brake-lines", "axle", "tyre", "wheel-hub", "wheel-brake"]);
   for (const part of leg) {
     Object.assign(part.userData, { basePos: pivot, side, retract, gearProfile: profile });
     if (profile && tandem && bogieNames.has(part.name)) part.userData.gearBogie = v(0, -length + .11 * gauge, 0);
@@ -192,15 +201,18 @@ export function noseLandingGear(g: Gear, ground: number, profile?: GearProfile) 
   const retract: Retraction = { axis: "z", angle: -THREE.MathUtils.degToRad(92) };
   const p = (h: number) => v(0, -length * h, 0);
   const forkSpread = Math.min(.14 * gauge, gap - width * .5 - .015);
+  const detail = profile && profile !== "a320" ? fleetStrutDetails(profile, p, gauge, true, 1, rod) : undefined;
   const strut = join("nose-strut", "detailPanel", [rod(p(0), p(.57), .107 * gauge, 24),
-  rod(p(.49), p(.57), .133 * gauge, 24), bearing(p(0), .09 * gauge, .18 * gauge)]);
+  rod(p(.49), p(.57), .133 * gauge, 24), bearing(p(0), .09 * gauge, .18 * gauge), ...(detail?.structure ?? [])]);
   const fork: THREE.BufferGeometry[] = [bearing(p(1), .06 * gauge, gap)];
   for (const k of [-1, 1]) {
     fork.push(rod(p(.77), v(0, -length * .86, k * forkSpread), .055 * gauge),
       rod(v(0, -length * .86, k * forkSpread), v(0, -length, k * forkSpread), .055 * gauge));
   }
-  const leg = [strut, join("oleo-piston", "detailSteel", [rod(p(.55), p(.83), .073 * gauge, 24)]),
+  const leg = [strut, join("oleo-piston", "detailSteel", [rod(p(.55), p(.83), .073 * gauge, 24), ...(detail?.chrome ?? [])]),
     join("axle-fork", "detailPanel", fork), forkLinks(length, .70 * gauge)];
+  if (detail) leg.push(join("strut-hydraulic-lines", "detailDark", detail.pipes),
+    join("strut-hose-fittings", "detailSteel", detail.mounts));
   for (const part of leg) part.rotateZ(-rake);
   // Position the wheels after strut rake so the discretised tyre crown still contacts the ground.
   const axle = p(1).applyAxisAngle(hingeAxes.z, -rake);
