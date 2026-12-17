@@ -1,3 +1,4 @@
+import { apuFlange } from "./apuFlange.ts";
 import * as THREE from "three";
 import type { AircraftDefinition } from "../../src/definition.ts";
 import { a320Apu } from "./a320Apu.ts";
@@ -141,10 +142,10 @@ export function fleetApu(def: AircraftDefinition, f: FuselageShape = def.fuselag
   variant = fleetApuVariantFor(def)): FleetApuPackage | null {
   if (!variant) return null;
   const shape = useShapes(def), L = f.lengthM, airbus = variant.id === "131-9a", classic = variant.id === "85-129", b757 = variant.id === "331-200er", max = def.id === "b737-8", ng = def.id === "b737-800";
-  if (def.id==="a320neo" && airbus) return a320Apu(f,variant);
+  if (airbus) return a320Apu(f,variant);
   const tag = `apu-${def.id}`;
   // Offsets are tied to the unchanged rear section, not a percentage of total length.
-  const bodyX = L - (airbus ? 3.2 : b757 ? 3.5 : 3.9);
+  const bodyX = L - (b757 ? 3.5 : 3.9);
   const sec = fuselageSection(f, bodyX), y = sec.cy - .03;
   const radius = b757 ? .39 : classic ? .29 : .34, length = b757 ? 1.34 : classic ? .96 : 1.10;
   const internal: THREE.BufferGeometry[] = [], external: THREE.BufferGeometry[] = [];
@@ -161,12 +162,12 @@ export function fleetApu(def: AircraftDefinition, f: FuselageShape = def.fuselag
   add(cylinder(gearboxX - .20, y + .15, -.15, .26, .073), "fuel-accessory", "fuel-accessory", "detailDark");
   for (let i = 0; i < 4; i++) {
     const x = bodyX + length * (-.36 + i * .20);
-    const r = radius * (i < 2 ? .99 : .81);
-    add(cylinder(x, y, 0, .025, r + .013), `case-flange-${i}`, "case-flange");
+    const r = radius * [.975,.94,.91,.78][i];
+    add(apuFlange(x,y,r+.022,.025), `case-flange-${i}`, "case-flange");
   }
   add(new THREE.BoxGeometry(.34, .22, .22).translate(gearboxX + .08, y - radius * .7, -.22), "oil-accessory", "oil-accessory", "detailDark");
   // Schematic support rods terminate well inside the skin; no fabricated mass entries.
-  const mountStations = airbus ? [[-.40, -1], [-.40, 1], [0, -1], [0, 1], [.38, -1], [.38, 1], [.48, -1]] : [[-.40, -1], [-.40, 1], [.38, -1], [.38, 1]];
+  const mountStations = [[-.40, -1], [-.40, 1], [.38, -1], [.38, 1]];
   for (const [dx, side] of mountStations) {
     add(tubeGeometry([new THREE.Vector3(bodyX + dx, y + radius * .55, side * radius * .65),
       new THREE.Vector3(bodyX + dx - .12, y + radius + .18, side * (radius + .16))], .018), `mount-${side}-${dx}`, "mount");
@@ -180,10 +181,10 @@ export function fleetApu(def: AircraftDefinition, f: FuselageShape = def.fuselag
   const lip = exhaustDuct(f, L - .07, L + .009, outletR, tailOffset, tailOffset, outletR);
   external.push(piece(lip, `${tag}-exhaust-lip`, "exhaust-outlet"));
 
-  const intakeX = L - (airbus ? 4.52 : b757 ? 5.4 : max ? 6.12 : 6.15);
-  const angle = (airbus ? -67 : b757 ? 49 : max ? 14 : 8) * Math.PI / 180;
-  const doorLength = airbus ? .68 : b757 ? .70 : max ? .64 : .56;
-  const span = (airbus ? 32 : b757 ? 26 : max ? 23 : 25) * Math.PI / 180;
+  const intakeX = L - (b757 ? 5.4 : max ? 6.12 : 6.15);
+  const angle = (b757 ? 49 : max ? 14 : 8) * Math.PI / 180;
+  const doorLength = b757 ? .70 : max ? .64 : .56;
+  const span = (b757 ? 26 : max ? 23 : 25) * Math.PI / 180;
   const opening = { x0: intakeX - doorLength / 2, x1: intakeX + doorLength / 2, angle0: angle - span / 2, angle1: angle + span / 2 };
   const unit = (a: number) => {
     let d = ((a * 180 / Math.PI) % 360 + 360) % 360;
@@ -233,7 +234,7 @@ export function fleetApu(def: AircraftDefinition, f: FuselageShape = def.fuselag
   const mouth = surface(intakeX + .16, angle, -.28), outward = surface(intakeX, angle, .1).sub(surface(intakeX, angle)).normalize();
   const intakeCurve = new THREE.CatmullRomCurve3([mouth, surface(intakeX + .40, angle, -.44), new THREE.Vector3(gearboxX + .1, y - .1, .15)]);
   const inletSegments = 24;
-  const intakeDuct = new THREE.TubeGeometry(intakeCurve, 36, airbus ? .14 : .16, inletSegments, false);
+  const intakeDuct = new THREE.TubeGeometry(intakeCurve, 36, .16, inletSegments, false);
   add(intakeDuct, "intake-duct", "intake-duct", "detailDark");
   // Open rectangular-to-round transition: the inner ring reuses the already
   // fitted duct vertices, so neither a cap nor a slit remains at the joint.
@@ -277,8 +278,8 @@ export function fleetApu(def: AircraftDefinition, f: FuselageShape = def.fuselag
   [...internal, ...external].forEach(reflectToStarboard);
   const physicalOpening = { ...opening, angle0: Math.PI - opening.angle1, angle1: Math.PI - opening.angle0 };
   const intakePoint = surface(intakeX, angle); intakePoint.z *= -1; outward.z *= -1;
-  const target = new THREE.Vector3((intakeX + bodyX) / 2, y, airbus ? -.12 : -.16);
-  const direction = new THREE.Vector3(-.75, airbus ? -.78 : b757 ? .62 : .20, -1).normalize();
+  const target = new THREE.Vector3((intakeX + bodyX) / 2, y, -.16);
+  const direction = new THREE.Vector3(-.75, b757 ? .62 : .20, -1).normalize();
   internal.forEach(g => { g.userData.apuLayer = "internal"; });
   external.forEach(g => { g.userData.apuLayer = "external"; });
   return { internal, external, variant, openings: [physicalOpening], camera: { target, direction, distanceM: b757 ? 6 : 5.5 },

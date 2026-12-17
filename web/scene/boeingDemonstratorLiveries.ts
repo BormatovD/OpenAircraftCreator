@@ -147,7 +147,7 @@ export const BOEING_DEMONSTRATOR_LIVERIES: Record<string, DemonstratorLivery> = 
     wingtip: WHITE,
     body(paint) {
       houseBody(paint, "BOEING 737-800", "N737BX", [.133, .345, 1.49, .81], [.756, .827, 1.34, .98], DARK_BLUE);
-      paint.label("Experimental", [.111, .162, .61, .38], NAVY, SANS);
+      paint.label("Experimental", [.133, .184, .775, .575], NAVY, SANS);
       paint.label("Building on Success", [.029, .104, .55, .10], "#a1262e", "italic 700 220px Georgia, serif");
     },
     tail(paint) {

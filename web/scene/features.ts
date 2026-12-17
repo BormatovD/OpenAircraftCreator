@@ -23,6 +23,10 @@ function a321Doors(def: AircraftDefinition) {
 
 const featuresOnSide = (side: 1 | -1) => S().featuresBySide?.[side === -1 ? "left" : "right"] ?? S().features;
 
+// AC drawings index the left elevation by -1. In the 3D scene the
+// nose is at -X, so the passenger on the left sits at +Z.
+export const drawingSide = (side:1|-1):1|-1 => S().featuresBySide ? (side===1?-1:1) : side;
+
 export function cabinOpenings(def: AircraftDefinition, side: 1 | -1 = -1): Feature[] {
   if (ownA321(def)) return a321Doors(def).cabinOpenings.map((q) => {
     const b = q.exteriorBBox;
@@ -54,7 +58,26 @@ export function cargoOpenings(def: AircraftDefinition): Feature[] {
     const x0 = ownX(def, b.x0);
     return { kind: "cargo", x0, x1: x0 + b.x1 - b.x0, y0: b.y0, y1: b.y1 };
   });
-  if(def.id==="a320neo"){
+  if(def.id.startsWith("a319")){
+    // Airbus AC A319 2-7-0 figs. 016–018. The aft compartment also
+    // provides the internal route to the bulk compartment on this layout.
+    return [[8.16,1.88,-1.89,-.59],[20.58,1.88,-1.88,-.59]]
+      .map(([x,width,y0,y1])=>{
+        const cx=ownX(def,x);
+        return {kind:"cargo",x0:cx-width/2,x1:cx+width/2,y0,y1};
+      });
+  }
+  if(def.shapeSet==="b737"){
+    // Boeing D6-58325-6 §2.7.7 and D6-38A004 §2.7.1. The
+    // 737-800 and MAX share the lower-lobe station on this body length.
+    const classic=def.id==="b737-300";
+    return [[classic?8.54:8.53,-1.76,-.86],[classic?22.11:27.97,-1.64,-.77]]
+      .map(([x,y0,y1])=>{
+        const cx=ownX(def,x);
+        return {kind:"cargo",x0:cx-.61,x1:cx+.61,y0,y1};
+      });
+  }
+  if(def.id==="a320neo"||def.id==="a320ceo"){
     // AC 2-7-0. Keep forward and bulk holds relative to the nose and
     // tail. The aft container door follows the wing on the centre barrel.
     const delta=def.fuselage.lengthM-37.57;
@@ -110,7 +133,7 @@ export function cabinWindows(def: AircraftDefinition, side: 1 | -1 = -1): Featur
 /** The skin and the inner trim share the exact same pane stations. Overwing
  * exit glazing is recorded separately from free cabin windows in AC 2-2-0. */
 export function cabinPanes(def: AircraftDefinition, side: 1 | -1): Feature[] {
-  const placed = cabinWindows(def, side);
+  const placed = cabinWindows(def, drawingSide(side));
   if (def.id !== "a320ceo" && def.id !== "a320neo") return placed;
   const features = featuresOnSide(side);
   for (const exit of features.filter(q => q.kind === "exit")) {

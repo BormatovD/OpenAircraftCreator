@@ -795,8 +795,11 @@ export function engineCutaway(e: EngineSpec, mount?: ExhaustMount): EnginePiece[
   } else {
     // Кок вентилятора.
     const spinner = new THREE.LatheGeometry(
-      [0, 0.25, 0.5, 0.75, 1].map((t) => new THREE.Vector2(hub * Math.sqrt(t), 0.1 * L * t)),
-      32,
+      Array.from({ length: 33 }, (_, i) => {
+        const r = i / 32;
+        return new THREE.Vector2(hub * r, .1 * L * r * r);
+      }),
+      80,
     );
     out.push({ geometry: axisX(spinner), tone: e.fanStyle ? "fanSpinner" : "lp", spin: "lp", offset: v(-1.6) });
 

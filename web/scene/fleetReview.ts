@@ -1,0 +1,194 @@
+import * as THREE from "three";
+import type { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { AIRCRAFT_LABEL } from "../aircraftCatalog.ts";
+import type { AircraftModel } from "./aircraft.ts";
+import { reviewLighting } from "./reviewLighting.ts";
+import { hiddenDoorSystems } from "./a320DoorReview.ts";
+import { applyDoorMotion, type DoorPanel } from "./a320DoorMotion.ts";
+import { applyTailMotion, neutralTail, tailDegrees, type TailControl } from "./a320TailMotion.ts";
+import { applyApuMotion } from "./a320ApuMotion.ts";
+import { applyReverserMotion } from "./shapes.ts";
+import "./fleetReview.css";
+
+export function fleetDoors(model:AircraftModel){
+  const found=new Map<string,DoorPanel["door"]>();
+  for(const m of model.parts.get("fuselage")!.group.children){
+    if(!(m instanceof THREE.Mesh))continue;
+    const d=m.geometry.userData.airframeDoor?.door;
+    if(d)found.set(d.id,d);
+  }
+  return [...found.values()].map(d=>({...d,label:(d.cargo?"Грузовая ":d.exit?"Выход ":"Дверь ")+d.id}));
+}
+
+const views={
+  exterior:["Общий вид"], doors:["Двери"], engine:["Двигатель","engines","nacelles"],
+  wing:["Механизация","wing.box","wing.highLift","wingtips"],
+  nose:["Передняя стойка","gear.nose"], main:["Основная стойка","gear.main"],
+  tail:["Оперение","htail","vtail"], apu:["ВСУ","apu"],
+};
+type View=keyof typeof views;
+export function inspectFleet(model:AircraftModel,renderer:THREE.WebGLRenderer,scene:THREE.Scene,
+  camera:THREE.PerspectiveCamera,controls:OrbitControls,sun:THREE.DirectionalLight,
+  pose:(gear:number,flaps:number,spoilers:number)=>void){
+  const params=new URLSearchParams(location.search);
+  const el=document.createElement("section");
+  el.id="fleet-review";
+  el.innerHTML=`<header><select aria-label="Самолёт"></select>
+    <a href="?model=${model.aircraftId}&view=aisle">Салон</a>
+    <a href="?model=${model.aircraftId}&view=pilot">Кабина</a>
+    <a href="?model=${model.aircraftId}">Редактор ↗</a></header>
+    <nav aria-label="Агрегаты"></nav>
+    <footer><select aria-label="Узел"></select><button>Ракурс ↺</button>
+    <label><span></span><input aria-label="Ход механизма" type="range"><output></output></label></footer>`;
+  for(const item of document.body.children)if(item instanceof HTMLElement)item.inert=true;
+  document.body.append(el);
+  el.append(renderer.domElement);
+  const aircraft=el.querySelector("select")!, detail=el.querySelector("footer select") as HTMLSelectElement;
+  const slider=el.querySelector("input")!, label=el.querySelector("label")!;
+  const doors=fleetDoors(model);
+  const apron=reviewLighting(model,scene,renderer,camera,controls,sun);
+  const fill=new THREE.DirectionalLight(0xfffaf0,1.1);
+  scene.add(fill);
+  controls.maxDistance=160;
+  controls.minDistance=.2;
+  renderer.toneMapping=THREE.NeutralToneMapping;
+  renderer.toneMappingExposure=.88;
+  const initial=params.get("unit");
+  let view:View=initial && Object.hasOwn(views,initial)?initial as View:"doors";
+  const original=new Map<THREE.Object3D,boolean>();
+  for(const p of model.parts.values())p.group.traverse(o=>original.set(o,o.visible));
+  const has=(key:string)=>[...original.keys()].some(o=>o instanceof THREE.Mesh && o.geometry.userData[key]);
+  const reverse=has("reverserOrigin"), inlet=has("apuDoor"), access=has("apuHatch");
+  const spoilers=[...original.keys()].some(o=>o.userData.hinge?.kind==="spoiler");
+  for(const [id,title] of Object.entries(AIRCRAFT_LABEL))aircraft.add(new Option(title,id));
+  aircraft.value=model.aircraftId;
+  aircraft.onchange=()=>{params.set("model",aircraft.value);params.set("extension","50");location.search=params.toString();};
+  function draw(){
+    camera.near=THREE.MathUtils.clamp(camera.position.distanceTo(controls.target)*.009,.005,.2);
+    camera.updateProjectionMatrix();
+    apron.visible=(view==="doors"||view==="exterior") && camera.position.y>model.groundY;
+    renderer.render(scene,camera);
+  }
+  function apply(t=slider.valueAsNumber/100,measure=false){
+    const gear=view==="main"||view==="nose";
+    const control=detail.value as TailControl;
+    const tail=view==="tail"?{...neutralTail,[control]:tailDegrees(control,t)}:neutralTail;
+    original.forEach((v,o)=>o.visible=v);
+    pose(gear?t:1,view==="wing" && detail.value!=="spoilers"?t:0,view==="wing"&&detail.value==="spoilers"?t:0);
+    for(const p of model.parts.values()){
+      const isolated=views[view].length>1;
+      if(isolated)p.group.visible=views[view].includes(p.id);
+      if(view==="doors" && hiddenDoorSystems.has(p.id))p.group.visible=false;
+      for(const m of p.group.children){
+        if(!(m instanceof THREE.Mesh))continue;
+        const data=m.geometry.userData;
+        if(isolated && m.userData.side===-1 && view!=="tail")m.visible=false;
+        if(view==="nose" && (data.gearBrace||data.retract))m.visible=true;
+        if(gear && detail.value==="leg" && (data.gearWell||data.bayOpening||data.mainBay||
+          data.mainPanel||data.doorGrid||data.gearDoor||data.inner737||
+          /^(main-door-|nose-bay-|nose-leg-door|main-strut-door)/.test(m.geometry.name)))m.visible=false;
+        if(view==="doors"){
+          if(data.cabinRole)m.visible=true;
+          const panel=data.airframeDoor as DoorPanel|undefined;
+          if(panel){
+            const selected=panel.door.id===detail.value;
+            m.visible=panel.action!=="hold"||selected;
+            applyDoorMotion(m,selected?t:0);
+          }
+        }
+        if(view==="tail"&&data.tailMount)applyTailMotion(m,tail);
+        if(view==="apu" && (data.apuDoor||data.apuHatch||data.apuLink))
+          applyApuMotion(m,t,access?t:0);
+        if(view==="engine" && data.reverserOrigin)applyReverserMotion(m,t,data.reverserOrigin);
+        if(view==="engine" && detail.value==="core" && p.id==="nacelles")m.visible=false;
+      }
+    }
+    if(measure)return;
+    el.querySelector("output")!.value=slider.value+"%";
+    params.set("unit",view);
+    params.set("extension",slider.value);
+    params.set("detail",detail.value);
+    if(location.search!=="?"+params)history.replaceState(null,"","?"+params);
+  }
+  function frame(){
+    const w=el.clientWidth,h=Math.max(1,el.clientHeight-el.querySelector("header")!.offsetHeight-
+      el.querySelector("nav")!.offsetHeight-el.querySelector("footer")!.offsetHeight);
+    renderer.setSize(w,h);
+    camera.aspect=w/h;
+    camera.fov=38;
+    camera.clearViewOffset();
+    const target=controls.target,dir=new THREE.Vector3(-.75,.34,1);
+    let extent=1;
+    if(view==="doors"){
+      const d=doors.find(d=>d.id===detail.value)!;
+      target.set(d.cx-(d.cargo||d.exit?0:.22),d.cy,d.pivot.z+d.side*.2);
+      dir.set(d.cargo?-1:d.exit?-.36:.72,d.cargo?-.4:d.exit?.38:.10,d.side);
+      extent=Math.max(d.height*1.52,(d.width+1.94)/camera.aspect);
+    }else{
+      const bounds=new THREE.Box3();
+      const includePose=()=>{
+        for(const p of model.parts.values())if(p.group.visible)
+          for(const m of p.group.children)if(m instanceof THREE.Mesh && m.visible)bounds.expandByObject(m,true);
+      };
+      includePose();
+      // Keep the wheels in frame through the swing without pulling the
+      // camera away from a user-selected angle while the slider moves.
+      if(view==="main"||view==="nose"){
+        for(const stop of [0,.5,1]){apply(stop,true);includePose();}
+        apply();
+      }
+      bounds.getCenter(target);
+      const size=bounds.getSize(new THREE.Vector3());
+      if(view==="wing")dir.set(1,1.35,.35);
+      if(view==="tail")dir.set(1,.54,1);
+      if(view==="apu")dir.copy(model.apu.direction);
+      if(view==="main"||view==="nose")dir.set(-.6,-.58,1);
+      if(view==="engine")dir.set(-1.3,.21,1);
+      if(view==="exterior")dir.set(-.65,.24,1);
+      const across=new THREE.Vector3().crossVectors(camera.up,dir).normalize();
+      const up=new THREE.Vector3().crossVectors(dir,across).normalize();
+      const span=(v:THREE.Vector3)=>Math.abs(v.x)*size.x+Math.abs(v.y)*size.y+Math.abs(v.z)*size.z;
+      extent=1.12*Math.max(span(up),span(across)/camera.aspect)+.19*span(dir.clone().normalize());
+    }
+    controls.maxDistance=Math.max(160,extent*4);
+    camera.position.copy(target).addScaledVector(dir.normalize(),extent/(2*Math.tan(camera.fov*Math.PI/360)));
+    sun.target.position.copy(target);
+    sun.position.copy(target).add(new THREE.Vector3(-7,10,dir.z*9));
+    fill.position.set(6,2,dir.z*4);
+    const r=Math.max(2,Math.min(32,extent));
+    Object.assign(sun.shadow.camera,{left:-r,right:r,top:r,bottom:-r});
+    sun.shadow.camera.updateProjectionMatrix();
+    controls.update();
+    draw();
+  }
+  function select(next:View,fromUrl=false){
+    view=next;
+    document.title=AIRCRAFT_LABEL[model.aircraftId]+" · "+views[view][0];
+    for(const b of el.querySelectorAll("nav button"))b.setAttribute("aria-pressed",String((b as HTMLElement).dataset.view===view));
+    detail.replaceChildren();
+    const add=(id:string,title:string)=>detail.add(new Option(title,id));
+    if(view==="main"||view==="nose"){add("leg","Стойка");add("bay","С нишей и створками");}
+    if(view==="doors")for(const d of doors)add(d.id,d.label);
+    if(view==="engine"){add("pod","С гондолой");add("core","Без гондолы");}
+    if(view==="wing" && spoilers){add("flaps","Закрылки и предкрылки");add("spoilers","Спойлеры");}
+    if(view==="tail"){add("elevator","Руль высоты");add("rudder","Руль направления");add("trim","Стабилизатор");}
+    const requested=params.get("detail");
+    if(fromUrl && requested && [...detail.options].some(o=>o.value===requested))detail.value=requested;
+    detail.hidden=!detail.length;
+    slider.value=fromUrl?params.get("extension")??"50":"50";
+    label.querySelector("span")!.textContent=view==="engine"?"Реверс":view==="apu"?"Створки":view==="wing"?"Выпуск":"Ход";
+    label.hidden=view==="exterior"||(view==="engine"&&(!reverse||detail.value==="core"))||(view==="apu"&&!inlet&&!access);
+    apply();frame();
+  }
+  for(const key of Object.keys(views) as View[]){
+    const b=document.createElement("button");
+    b.textContent=views[key][0];b.dataset.view=key;b.onclick=()=>select(key);
+    el.querySelector("nav")!.append(b);
+  }
+  detail.onchange=()=>{params.set("detail",detail.value);params.set("extension","50");select(view,true);};
+  slider.oninput=()=>{apply();draw();};
+  el.querySelector<HTMLButtonElement>("footer button")!.onclick=frame;
+  controls.addEventListener("change",draw);
+  window.addEventListener("resize",frame);
+  select(view,true);
+}

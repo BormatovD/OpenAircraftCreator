@@ -47,10 +47,18 @@ function wheel(radius: number, width: number, center: THREE.Vector3, face: Side,
   [.53, .34], [.55, .40], [.54, .42], [.50, .37], [.26, .30], [.26, -.30]]);
   const faceZ = center.z + face * .30 * width;
   const hub = rod(v(center.x, center.y, faceZ - face * .22 * width), v(center.x, center.y, faceZ + face * .11 * width), radius * .25, 32);
-  const spokes: THREE.BufferGeometry[] = [rim, hub];
+  // Keep the cap, tie bolts and bead shoulder in the wheel mesh so that
+  // bogie pitch and retraction move them with their own axle.
+  const cap=rod(v(center.x,center.y,faceZ+.106*face*width),
+    v(center.x,center.y,faceZ+.153*face*width),radius*.127,24);
+  const bead=ring([[.55,-.405],[.577,-.429],[.597,-.432],[.60,-.41],
+    [.60,.41],[.597,.432],[.577,.429],[.55,.405]]);
+  const spokes: THREE.BufferGeometry[] = [rim, hub, cap, bead];
   for (let i = 0; i < 8; i++) {
     const a = i * Math.PI / 4;
     const spoke = (r: number, z: number) => v(center.x + r * radius * Math.cos(a), center.y + r * radius * Math.sin(a), center.z + z * face * width);
+    spokes.push(rod(spoke(.19,.397),spoke(.19,.442),radius*.027,6),
+      rod(spoke(.455,.34),spoke(.455,.425),radius*.026,6));
     spokes.push(rod(spoke(.21, .31), spoke(.50, .35), radius * .045, 8));
   }
   const pieces = [join("tyre", "gearRubber", [casing]), join("wheel-hub", "detailSteel", spokes)];

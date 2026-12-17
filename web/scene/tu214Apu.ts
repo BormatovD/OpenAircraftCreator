@@ -1,3 +1,4 @@
+import { apuFlange } from "./apuFlange.ts";
 // Passenger Tu-214 / TA-12-60 inspection envelope. See docs/aggregates/tu214-apu.md.
 // The package is deliberately independent of the aircraft mass estimator.
 import * as THREE from "three";
@@ -111,7 +112,7 @@ export function tu214Apu(f: FuselageShape): Tu214ApuPackage {
   // Generic supported oil service volume; not a named oil-tank installation.
   add(box(v(x + .57, y + .235, -.09), .24, .18, .21), "oil-service-volume", "detailPanel");
   for (const dx of [.31, .74, 1.16, 1.51])
-    add(cylinder(v(x + dx - .016, y, 0), v(x + dx + .016, y, 0), dx === .74 || dx === 1.16 ? .285 : .24), "case-flange");
+    add(apuFlange(x+dx,y,dx===.74||dx===1.16 ? .296 : .254,.032), "case-flange");
   for (const dx of [.38, 1.32]) for (const side of [-1, 1]) {
     const base = v(x + dx, y - .42, side * .37);
     add(cylinder(base, v(x + dx, y - .14, side * .18), .022), "mount-link");

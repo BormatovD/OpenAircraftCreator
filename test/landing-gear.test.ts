@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import * as THREE from "three";
 import { AIRCRAFT } from "../web/aircraftCatalog.ts";
 import { buildAircraft } from "../web/scene/aircraft.ts";
+import { applyGearBayPose, gearLegTravel } from "../web/scene/gearBay.ts";
+import type { MainRig } from "../web/scene/a320MainMotion.ts";
 import { applyGearBracePose } from "../web/scene/landingGear.ts";
 
 const close = (value: number, target: number, tol = 1e-4) =>
@@ -44,21 +46,25 @@ test("assembled nose and main tyres touch the pavement at the variant footprint"
 
 test("rigid stay halves retain contact at the upper pin, knee and retracting leg throughout travel", () => {
   const a = new THREE.Vector3(), b = a.clone(), target = a.clone();
-  for (const id of ["a320ceo", "b737-300", "b737-8", "b757-200-pw", "tu214-ps90a"]) {
+  for (const id of ["a319ceo","a319neo","a320ceo","a320neo","a321ceo","a321neo", "b737-300", "b737-8", "b757-200-pw", "tu214-ps90a"]) {
     const m = buildAircraft(AIRCRAFT[id]);
     for (const part of ["gear.main", "gear.nose"]) {
       const meshes = m.parts.get(part)!.group.children as THREE.Mesh[];
       for (const up of meshes.filter(p => p.geometry.name === "upper-stay")) {
         const lo = meshes.find(p => p.geometry.name === "lower-stay" && p.userData.side === up.userData.side)!;
         const strut = meshes.find(p => p.geometry.name.endsWith("-strut") && p.userData.side === up.userData.side)!;
-        const { anchor, downElbow, pin } = up.geometry.userData.gearBrace;
+        const rig = up.geometry.userData.mainRig as MainRig | undefined;
+        const { anchor, downElbow, pin } = rig
+          ? {anchor:rig.rest.spar,downElbow:rig.rest.knee,pin:rig.rest.pin}
+          : up.geometry.userData.gearBrace;
         for (const f of [0, .1, .25, .42, .68, .85, 1, .5, 0]) {
           for (const link of [up, lo]) {
             link.position.copy(link.userData.basePos);
-            applyGearBracePose(link, f);
+            if (rig) applyGearBayPose(link,f,0);
+            else applyGearBracePose(link, f);
             link.updateMatrix();
           }
-          strut.rotation[strut.userData.retract.axis as "x" | "z"] = f * strut.userData.retract.angle;
+          strut.rotation[strut.userData.retract.axis as "x" | "z"] = (rig?gearLegTravel("a320",f):f) * strut.userData.retract.angle;
           strut.updateMatrix();
           a.copy(downElbow).applyMatrix4(up.matrix);
           b.copy(downElbow).applyMatrix4(lo.matrix);

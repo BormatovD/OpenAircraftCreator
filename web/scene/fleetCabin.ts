@@ -41,7 +41,7 @@ export function fleetCabinSpec(def: AircraftDefinition): PassengerCabinSpec {
     id: def.cabinLayout?.id ?? def.id, floorY, modules, aisleWidthM,
     floorStartX: forward - .94, floorEndX: Math.max(...modules.map(m => m.x1)) + .05,
     firstRowX: Math.max(...doors.map(d => d[0].x1)) + .11, lastRowEndX: aftEntrance - .11,
-    seatOuterZ: outer, overheadBin: { innerZ: outer - .61, outerZ: outer, bottomY: floorY + 1.48, topY: floorY + 1.78 },
+    seatOuterZ: outer, overheadBin: { innerZ: outer - .61, outerZ: outer, bottomY: floorY + 1.57, topY: floorY + 2.13 },
     // High-density and shortened model presets need an explicitly schematic
     // visual pitch. Physical seat depth is .63m; rows never overlap one another.
     minimumPitchM: .631,

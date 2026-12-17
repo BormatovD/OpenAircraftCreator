@@ -10,7 +10,7 @@ const cloth: Region = [0, 192, W, 384];
 const exit: Region = [0, 576, W, 160];
 const plate = (n: number): Region => [(n % 4) * 256, 736 + Math.floor(n / 4) * 58, 256, 58];
 
-export function cabinPrintTexture() {
+export function cabinPrintTexture(aircraftId = "a320neo") {
   const cv = document.createElement("canvas");
   cv.width = W;
   cv.height = H;
@@ -31,8 +31,13 @@ export function cabinPrintTexture() {
     g.moveTo(x,y); g.lineTo(u,v); g.stroke();
   };
   // Small printed seat-back placard with pictograms and a type identifier.
-  label("A320", 36, 98, 102);
-  label("neo", 282, 98, 92, "#1175ab");
+  const name = aircraftId.match(/^(a\d{3}|b\d{3}(?:-\d+)?|tu214)(neo)?/i);
+  if (aircraftId === "a320neo") {
+    label("A320", 36, 98, 102);
+    label("neo", 282, 98, 92, "#1175ab");
+  } else {
+    label(name ? (name[1].replace(/^tu/i, "Tu-").replace(/^b/i, "") + (name[2] ?? "")).toUpperCase() : "SAFETY", 36, 98, 68);
+  }
   line(496,42,496,150,4);
   for (const x of [605,749,899]) {
     g.beginPath(); g.arc(x,96,55,0,Math.PI*2); g.lineWidth=7;
@@ -45,14 +50,14 @@ export function cabinPrintTexture() {
   // A removable textile cover, with two narrow stripes at its lower seam.
   rect(0,192,W,384,"#c6daea"); rect(0,506,W,44,"#20629d"); rect(0,550,W,26,"#122e55");
   g.textAlign = "center";
-  label("AIRBUS",512,360,88,"#24446b");
+  if (aircraftId === "a320neo") label("AIRBUS",512,360,88,"#24446b");
   rect(0,576,W,160,"#f8fffb");
   label("←   EXIT   →",512,663,126,"#146348");
   for (let i=0;i<88;i++) {
     const [x,y] = plate(i);
     rect(x,y,256,58,"#1b2b41");
     label(String(Math.floor(i/2)+1),x+49,y+30,46,"#ffffff");
-    label(i%2 === 0 ? "A B C" : "D E F", x+168,y+31,34,frost);
+    if (aircraftId === "a320neo") label(i%2 === 0 ? "A B C" : "D E F", x+168,y+31,34,frost);
   }
   const map = new THREE.CanvasTexture(cv);
   map.flipY = false;
@@ -90,10 +95,10 @@ export class CabinPrint {
       [x+dx,y+h+d,z-width*.271],[x+dx,y+h+d,z+width*.271],
     ]));
   }
-  row(x: number, y: number, side: number, number: number) {
+  row(x: number, side: number, number: number, topY: number, bottomY: number, topZ: number, bottomZ: number) {
     const pair = (h: number, z: number): [Point,Point] =>
-      [[x + side*.078,y+h,side*z],[x - side*.078,y+h,side*z]];
-    this.strip(plate(number*2 + (side < 0 ? 1 : 0)),[pair(1.803,.749),pair(1.76,.765)]);
+      [[x + side*.078,h,side*z],[x - side*.078,h,side*z]];
+    this.strip(plate(number*2 + (side < 0 ? 1 : 0)),[pair(topY, topZ), pair(bottomY, bottomZ)]);
   }
   sign(x: number, y: number, direction: number) {
     const edge = (h: number): [Point, Point] => [[x,y+h,direction*.211],[x,y+h,-direction*.211]];
