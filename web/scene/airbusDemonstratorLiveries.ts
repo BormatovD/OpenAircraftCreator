@@ -47,7 +47,7 @@ function wrapBand(paint: FuselagePaint, edge: AirbusReference["wrap"], from: num
   ], color);
 }
 
-function airbusSwirl(ctx: CanvasRenderingContext2D, color: string) {
+export function airbusSwirl(ctx: CanvasRenderingContext2D, color: string) {
   ctx.strokeStyle = color;
   ctx.lineWidth = 0.065;
   ctx.lineCap = "round";
@@ -231,8 +231,11 @@ function neoLivery(reference: AirbusReference, sloganEnd: number): DemonstratorL
       paint.decal([title[0] + 0.012, title[1] - 0.006, 1.75, 0.61], ctx => neoWordmark(ctx, NEO_SILVER));
       paint.label("unbeatable fuel efficiency", [title[1], sloganEnd, 1.63, 1.04], "#9aa1a9", MEDIUM);
       neoTitle(paint, model, title);
-      paint.decal([0.034, 0.04, 0.22, 0.01], ctx => airbusSwirl(ctx, NEO_BLUE));
-      paint.label("AIRBUS", [0.041, 0.071, 0.26, -0.04], NEO_BLUE, BOLD);
+      // F-WNEW uses a dedicated high-resolution mask on the nose.
+      if (registration !== "F-WNEW") {
+        paint.decal([0.034, 0.04, 0.22, 0.01], ctx => airbusSwirl(ctx, NEO_BLUE));
+        paint.label("AIRBUS", [0.041, 0.071, 0.26, -0.04], NEO_BLUE, BOLD);
+      }
       paint.label(registration, reg, "#34383c", MEDIUM);
     },
     tail(paint) {

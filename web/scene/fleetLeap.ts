@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { leapBypass } from "./leapBypass.ts";
+import { leapCowl, leapInlet } from "./leapNacelle.ts";
 import type { EnginePiece, NacelleSegment } from "./shapes.ts";
 import { annularBurner, cascadeReverser, nacellePart, nacelleShell, type FleetEnginePackage, type Profile } from "./fleetEngine.ts";
 
@@ -6,8 +8,7 @@ import { annularBurner, cascadeReverser, nacellePart, nacelleShell, type FleetEn
 // establish the 1A nacelle envelope; detailed stations and the 1B nacelle
 // profile are schematic (see docs/engines/LEAP-1A.md and LEAP-1B.md).
 const oneA = {
-  inlet: [[.78,1.01],[.43,.95],[.13,.93],[.035,.95],[0,.99],[.035,1.08],[.18,1.23],[.48,1.32],[.85,1.35],[1.10,1.35]],
-  fanCowl: [[1.10,1.35],[1.48,1.35],[2.05,1.32],[2.32,1.28]],
+  fanCowl: leapCowl,
   reverser: [[2.32,1.28],[2.94,1.20],[3.58,1.08]],
   coreCowl: [[3.42,.68],[3.72,.63],[4.12,.55],[4.48,.47]],
   nozzle: [[4.48,.465],[4.72,.45],[5.10,.43],[5.10,.39],[4.72,.41],[4.48,.425]],
@@ -23,7 +24,7 @@ const oneB = {
   plug: [[3.90,.24],[4.10,.18],[4.34,.07],[4.42,.015]],
 } satisfies Record<string, Profile>;
 
-function stationary(profiles: typeof oneA | typeof oneB, kx: number, kr: number): NacelleSegment[] {
+function stationary(profiles: typeof oneB, kx: number, kr: number): NacelleSegment[] {
   const out: NacelleSegment[] = [];
   for (const id of ["inlet", "fanCowl", "coreCowl"] as const) {
     const tone = undefined;
@@ -53,6 +54,7 @@ function coreExhaust(style: string, profiles: typeof oneA | typeof oneB, L: numb
   const piece = (profile: Profile, name: string, tone: EnginePiece["tone"], cutaway = false): EnginePiece => {
     const geometry = nacelleShell(profile, 1, 1, cutaway ? Math.PI/2 : 0, cutaway ? 3*Math.PI/2 : 2*Math.PI);
     geometry.name = style + "-" + name + "-schematic";
+    if (style === "leap1a" && !cutaway) geometry.userData.leapFinish = tone === "detailSteel" ? "exhaust" : "plug";
     return { geometry, tone, spin: null, offset: new THREE.Vector3(.25,0,0) };
   };
   return [piece(local,"separate-core-nozzle","detailSteel"),piece(plugProfile,"centerbody-plug","detailDark"),
@@ -138,7 +140,10 @@ export const leap1a: FleetEnginePackage = {
   injectorCount: 19,
   reverserLabel: "LEAP-1A · каскадный реверс с переводным обтекателем; ход и деталировка эскизные",
   nacelle(kx, kr) {
-    return [...stationary(oneA,kx,kr), ...cascadeReverser("leap1a",oneA.reverser,kx,kr,
+    return [...leapInlet(kx,kr), ...leapBypass(kx,kr),
+      nacellePart("fanCowl",nacelleShell(oneA.fanCowl,kx,kr,0,2*Math.PI,128),"leap-fanCowl"),
+      nacellePart("coreCowl",nacelleShell(oneA.coreCowl,kx,kr),"leap-coreCowl","detailSteel"),
+      ...cascadeReverser("leap1a",oneA.reverser,kx,kr,
       {travel:.62,doorDepth:.44,doors:16,banks:12,topGap:.40})];
   },
   combustor(L, rc) { return leapCombustor("leap1a",L,rc); },

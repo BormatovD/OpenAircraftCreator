@@ -16,9 +16,9 @@ export interface FleetEnginePackage {
 }
 
 // Stations are metres aft of the inlet, azimuth starts at the top of the nacelle.
-export function nacelleShell(profile: Profile, kx: number, kr: number, fromAngle = 0, span = 2 * Math.PI) {
+export function nacelleShell(profile: Profile, kx: number, kr: number, fromAngle = 0, span = 2 * Math.PI, resolution = 64) {
   return new THREE.LatheGeometry(profile.map(([x,r]) => new THREE.Vector2(r * kr, x * kx)),
-    Math.max(4, Math.ceil(64 * span / (2 * Math.PI))), fromAngle - Math.PI / 2, span).rotateZ(-Math.PI / 2);
+    Math.max(4, Math.ceil(resolution * span / (2 * Math.PI))), fromAngle - Math.PI / 2, span).rotateZ(-Math.PI / 2);
 }
 
 export function nacellePart(id: NacelleSegment["id"], geometry: THREE.BufferGeometry, name: string, tone?: string): NacelleSegment {
@@ -41,6 +41,7 @@ export function cascadeReverser(style: string, outer: Profile, kx: number, kr: n
   const front = outer[0][0], hingeRadius = outer[0][1] - .09;
   const inner: [number, number][] = outer.map(([x, r]) => [x, r - .042]);
   const skin: Profile = [...outer, ...inner.reverse(), outer[0]];
+  const skinResolution = style === "leap1a" ? 128 : 64;
   const sectors = [[topGap, Math.PI - .055], [Math.PI + .055, 2 * Math.PI - topGap]];
   const result: NacelleSegment[] = [];
   const vanes: THREE.BufferGeometry[] = [];
@@ -52,7 +53,7 @@ export function cascadeReverser(style: string, outer: Profile, kx: number, kr: n
     result.push(nacellePart("reverser", geom, style + "-reverser-" + role + "-" + index, tone));
   };
   for (const [i, [start, end]] of sectors.entries()) {
-    deploy(nacelleShell(skin, kx, kr, start, end - start), "sleeve", i, travel * kx);
+    deploy(nacelleShell(skin, kx, kr, start, end - start, skinResolution), "sleeve", i, travel * kx);
     const count = Math.floor(doors / 2) + (i ? doors % 2 : 0);
     const pitch = (end - start) / count;
     for (let j = 0; j < count; j++) {
@@ -100,8 +101,8 @@ export function cascadeReverser(style: string, outer: Profile, kx: number, kr: n
       else vanes.push(...bankVanes);
     }
   }
-  deploy(nacelleShell(skin, kx, kr, -topGap, 2*topGap), "frame", 0);
-  deploy(nacelleShell(skin, kx, kr, Math.PI-.055, .11), "frame", 1);
+  deploy(nacelleShell(skin, kx, kr, -topGap, 2*topGap, skinResolution), "frame", 0);
+  deploy(nacelleShell(skin, kx, kr, Math.PI-.055, .11, skinResolution), "frame", 1);
   if (splitBanks) bankMeshes.forEach((geometry,index) => deploy(geometry,"cascade",index));
   else deploy(mergeGeometries(vanes)!, "cascade", 0);
   vanes.forEach(g => g.dispose());

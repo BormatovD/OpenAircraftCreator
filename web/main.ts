@@ -31,10 +31,30 @@ import { applyGearBracePose } from "./scene/landingGear.ts";
 import { applyGearBayPose, gearLegTravel } from "./scene/gearBay.ts";
 import { applyHighLiftHinge, type HighLiftHinge } from "./scene/highLiftHinge.ts";
 import { Environment, PHASES, type Phase } from "./scene/environment.ts";
+import { doorFinish } from "./scene/a320DoorFinish.ts";
+import { applyDoorMotion, type DoorPanel } from "./scene/a320DoorMotion.ts";
+import { hiddenDoorSystems, inspectDoors, isDoorView } from "./scene/a320DoorReview.ts";
+import { apuFinish } from "./scene/a320ApuFinish.ts";
+import { applyApuMotion } from "./scene/a320ApuMotion.ts";
+import { inspectApu, isApuView } from "./scene/a320ApuReview.ts";
+import { inspectTail, isTailView } from "./scene/a320TailReview.ts";
+import { inspectWing, isWingView } from "./scene/a320WingReview.ts";
+import { applyTailMotion, neutralTail, tailDegrees, tailRanges, tailReading, type TailAngles, type TailControl } from "./scene/a320TailMotion.ts";
+import { applyWingFinish } from "./scene/a320WingFinish.ts";
+import { applySpoilerDrive } from "./scene/a320SpoilerDrive.ts";
+import { inspectMainGear, isMainGearView } from "./scene/a320MainReview.ts";
+import { inspectNoseGear, isNoseGearView } from "./scene/a320NoseReview.ts";
+import { noseGearFinish } from "./scene/a320NoseFinish.ts";
+import { inspectLeap, isLeapView } from "./scene/leapReview.ts";
+import { applyLeapFinish } from "./scene/leapFinish.ts";
 import { createEngineFlow } from "./scene/engineFlow.ts";
 import { engineExhaustMode, engineFlowPaths } from "./scene/engineFlowLayout.ts";
-import { NO_LIVERY, PLAIN_FIN, finLiveryTexture, liveriesFor, liveryById, selectedLiveryId } from "./scene/livery.ts";
+import { NO_LIVERY, PLAIN_FIN, type Livery, finLiveryTexture, liveriesFor, liveryById, selectedLiveryId } from "./scene/livery.ts";
 import { fuselageTexture, htailTexture, nacelleBandTexture, wingTexture } from "./scene/textures.ts";
+import { interiorShadows } from "./scene/interiorShadows.ts";
+import { cabinPanes } from "./scene/features.ts";
+import { neoInteriorFinish, cruiseBlend, setCabinDaylight } from "./scene/neoInteriorFinish.ts";
+import { paintNoseMark } from "./scene/airbusNoseMark.ts";
 import { finishForTone, technicalRelief, TECHNICAL_RELIEF_SCALE_M } from "./scene/technicalFinish.ts";
 import { FRA_BCN_NM, flightCostRouteAtLoad } from "../src/integration/flightcostRoute.ts";
 import { FC_ORIGIN, FC_PROTOCOL, FC_VERSION, PRESETS, flightCostDesign, layoutFor, presetFor, resolveFlightCostAircraft, withCabinLayout, routeModelFor } from "../src/integration/flightcost.ts";
@@ -89,9 +109,28 @@ const launchError = requested && "error" in requested ? requested.error : null;
 const localModel = launchParams.get("model");
 const isLocalReview = !hasFlightCostParams && localModel !== null && Object.hasOwn(AIRCRAFT, localModel);
 const reviewView = isLocalReview ? launchParams.get("view") : null;
+const leapView = !cardPreview && localModel === "a320neo" && isLeapView(reviewView) ? reviewView : null;
+const noseGearView = !cardPreview && localModel === "a320neo" && isNoseGearView(reviewView) ? reviewView : null;
+const wingView = !cardPreview && localModel === "a320neo" && isWingView(reviewView) ? reviewView : null;
+const mainGearView = !cardPreview && localModel === "a320neo" && isMainGearView(reviewView) ? reviewView : null;
+const tailView = !cardPreview && localModel === "a320neo" && isTailView(reviewView) ? reviewView : null;
+const apuView = !cardPreview && localModel === "a320neo" && isApuView(reviewView) ? reviewView : null;
+const editorDoor = isLocalReview && localModel === "a320neo" && launchParams.get("part") === "fuselage" && launchParams.has("door");
+const doorView = !cardPreview && localModel === "a320neo" && isDoorView(reviewView) ? reviewView : null;
+const componentView = leapView ?? noseGearView ?? mainGearView ?? wingView ?? tailView ?? apuView ?? doorView;
+// Fixed inspection views use a minimum vertical FOV so the full console
+// remains visible on widescreen displays as well as in portrait.
+const consoleViews = {
+  panel:    { eye: [3.53, .47, 0], look: [-1.27, -.403, 0], width: 88, height: 40 },
+  fcu:      { eye: [2.83, .36, 0], look: [-.57, -.070, 0], width: 78, height: 24 },
+  overhead: { eye: [3.03, .27, 0], look: [-.385, .73, 0], width: 65, height: 71 },
+  pedestal: { eye: [3.24, .69, 0], look: [-.32, -.90, 0], width: 45, height: 74 },
+} as const;
 const interiorParts = {
   seats: "furnishings", lavatory: "furnishings", galley: "operatorItems",
-  cockpit: "instruments", pilot: "instruments",
+  cockpit: "instruments", pilot: "instruments", deck: "instruments",
+  panel: "instruments", fcu: "instruments", overhead: "instruments", pedestal: "instruments",
+  aisle: "furnishings", frontrow: "furnishings", passenger: "furnishings",
 } as const;
 type InteriorView = keyof typeof interiorParts;
 type CabinZone = "all" | "front" | "mid" | "aft";
@@ -123,7 +162,7 @@ const state = {
   evolution: null as EvolutionEditorContext | null,
   explode: 0,
   reverserDeployment: 0,
-  phase: "cruise" as Phase,
+  phase: (componentView || editorDoor ? "parked" : "cruise") as Phase,
   /** Агрегаты, на которые сейчас указывает рычаг (наведение или перетаскивание), — остальные становятся «стеклом». */
   focus: null as Set<string> | null,
   selected: null as string | null,
@@ -153,7 +192,10 @@ const cabinPart = (id: string | null) => id === "furnishings" || id === "operato
 const inspectingCabin = () => cabinPart(state.selected) && (state.drawerTab === CABIN_TAB || state.interiorView !== null);
 const reviewingSeats = () => state.interiorView === "seats"
   && $<HTMLSelectElement>("cabin-zone").value !== "all";
-const pilotView = () => state.interiorView === "pilot";
+const cabinView = (v = state.interiorView) => v === "passenger" || v === "frontrow" || v === "aisle";
+const consoleView = (v = state.interiorView) => v && Object.hasOwn(consoleViews, v) ? consoleViews[v as keyof typeof consoleViews] : undefined;
+const pilotView = (v = state.interiorView) => v === "pilot" || v === "deck" || !!consoleView(v);
+const insideView = (v = state.interiorView) => pilotView(v) || cabinView(v);
 const reviewingCockpit = () => state.selected === "instruments" && (state.interiorView === "cockpit" || pilotView());
 type CabinServiceRole = "galley" | "lavatory";
 function selectedCabinService(): CabinServiceRole | undefined {
@@ -164,22 +206,35 @@ function closeCabinService() {
   const service = selectedCabinService();
   if (service && $<HTMLSelectElement>("cabin-zone").value !== "all") return service;
 }
-const closeDetailView = () => reviewingCockpit() || reviewingSeats() || !!closeCabinService();
+const closeDetailView = () => cabinView() || reviewingCockpit() || reviewingSeats() || !!closeCabinService();
 const isCockpitGlazing = (tone: unknown) => tone === "glass" || tone === "glassFrame";
-const inspectionTravel = { gear: 1, highLift: 1, apu: .5, spoilers: .5 };
+const TRIM_TAB = "Стабилизатор";
+const DOORS_TAB = "Двери и выходы";
+const doorOptions=document.getElementById("airframe-door") as HTMLSelectElement;
+if(launchParams.has("door") && Array.from(doorOptions.options).some(o=>o.value===launchParams.get("door")))
+  doorOptions.value=launchParams.get("door")!;
+const inspectionTravel = { gear: 1, doors:.5, highLift: 1, apu: .5, spoilers: .5, rudder:.5, elevator:17/47, trim:4/17.5 };
+function isTailControl(key: string | null): key is TailControl {
+  return key==="elevator" || key==="rudder" || key==="trim";
+}
 type InspectionMechanism = keyof typeof inspectionTravel;
-const hasGroundSpoilers = (id: string | null) => id === "wing.highLift" && state.aircraftId === "a320ceo";
+const hasGroundSpoilers = (id: string | null) => id === "wing.highLift" && (state.aircraftId === "a320ceo" || state.aircraftId === "a320neo");
 const inspectingSpoilers = (id: string | null = state.selected) => state.drawerTab === SPOILERS_TAB && hasGroundSpoilers(id);
 function mechanismFor(id: string | null) {
+  if (state.aircraftId==="a320neo" && id==="htail") return "elevator";
+  if (state.aircraftId==="a320neo" && id==="vtail") return "rudder";
   if (id === "gear.main" || id === "gear.nose") return "gear";
   if (id === "wing.highLift") return "highLift";
   if (id === "apu") return "apu";
   return null;
 }
 function inspectedMechanism(id: string | null = state.selected): InspectionMechanism | null {
+  if(state.drawerTab===DOORS_TAB && state.aircraftId==="a320neo" && id==="fuselage")return "doors";
   if (inspectingSpoilers(id)) return "spoilers";
+  if (state.drawerTab===TRIM_TAB && mechanismFor(id)==="elevator") return "trim";
   return state.drawerTab === TRAVEL_TAB ? mechanismFor(id) : null;
 }
+let accessTravel=0;
 let exposeMounts = false;
 
 /** Постоянные выноски — только у агрегатов тяжелее этой доли OEW; остальные — при наведении или изменении. */
@@ -470,7 +525,7 @@ else camera.position.set(-60, 17.5, 56);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = !reduceMotion && !cardPreview;
 renderer.domElement.addEventListener("keydown", event => {
-  if (!pilotView()) return;
+  if (!insideView()) return;
   const step = Math.PI / 36;
   switch (event.key) {
     case "ArrowLeft": controls.rotateLeft(step); break;
@@ -587,9 +642,21 @@ function disposeModel(previous: AircraftModel, next: AircraftModel): void {
   sceneEdges.dispose();
 }
 
+function finMap(livery: Livery) {
+  const planar = model!.aircraftId === "a320neo";
+  return finLiveryTexture(livery, model!.finXY, planar ? (tailView && livery !== PLAIN_FIN ? 200 : 96) : undefined);
+}
+
 function paintPart(part: Part): void {
   const { ev } = result;
   const mat = materialFor(part.family, !!part.ghost, tint.get(part.id));
+  if (ev.definition.id==="a320neo" && (part.id==="htail" || part.id==="vtail")) {
+    // At an open actuator bay only the outer face carries the livery.
+    mat.onBeforeCompile=shader=>{
+      shader.fragmentShader=shader.fragmentShader.replace("#include <map_fragment>",
+        "#include <map_fragment>\nif (!gl_FrontFacing) diffuseColor.rgb=vec3(.18,.22,.21);");
+    };
+  }
   const toned = new Map<string, THREE.MeshStandardMaterial>();
   let nacelleBandMaterial: THREE.MeshStandardMaterial | undefined;
   part.group.traverse((o) => {
@@ -598,6 +665,51 @@ function paintPart(part: Part): void {
     // Детали двигателя красятся по валам: НД, ВД, камера сгорания; кожух — цветом группы.
     if (o.geometry.userData.bellyPaint) {
       o.material = mat.clone();
+    } else if (o.geometry.userData.airframeDoor) {
+      const {finish}=o.geometry.userData.airframeDoor as DoorPanel;
+      const key="airframe-door-"+finish;
+      if(!toned.has(key)){
+        const m=mat.clone();
+        doorFinish(m,finish);
+        toned.set(key,m);
+      }
+      o.material=toned.get(key)!;
+    } else if (o.geometry.userData.apuFinish) {
+      const finish=o.geometry.userData.apuFinish;
+      const key=o.geometry.userData.apuZone==="door" ? "door-"+finish : finish;
+      if(!toned.has(key)){
+        const m=mat.clone();
+        apuFinish(m,finish);
+        toned.set(key,m);
+      }
+      o.material=toned.get(key)!;
+    } else if (o.geometry.userData.wingFinish) {
+      const finish = o.geometry.userData.wingFinish;
+      const key = "a320-wing-" + finish;
+      if (!toned.has(key)) {
+        const m = mat.clone();
+        applyWingFinish(m,finish);
+        toned.set(key,m);
+      }
+      o.material = toned.get(key)!;
+    } else if (o.geometry.userData.noseFinish) {
+      const finish = o.geometry.userData.noseFinish;
+      const key = "a320-nose-" + finish;
+      if (!toned.has(key)) {
+        const m = mat.clone();
+        noseGearFinish(m,finish);
+        toned.set(key,m);
+      }
+      o.material = toned.get(key)!;
+    } else if (o.geometry.userData.leapFinish) {
+      const finish = o.geometry.userData.leapFinish;
+      const key = "leap1a-" + finish;
+      if (!toned.has(key)) {
+        const m = mat.clone();
+        applyLeapFinish(m, finish);
+        toned.set(key, m);
+      }
+      o.material = toned.get(key)!;
     } else if (!tone && part.id === "nacelles" && o.geometry.hasAttribute("uv1")) {
       o.material = (nacelleBandMaterial ??= mat.clone());
     } else if (tone === "casing") {
@@ -610,7 +722,9 @@ function paintPart(part: Part): void {
       }
       o.material = toned.get(tone)!;
     } else if (tone) {
-      if (!toned.has(tone)) {
+      const role = ev.definition.id === "a320neo" ? o.geometry.userData.cabinRole ?? o.geometry.userData.cockpitRole : undefined;
+      const key = role ? role + ":" + tone : tone;
+      if (!toned.has(key)) {
         const m = mat.clone();
         const light = LIGHTS[tone];
         m.color = new THREE.Color(light ?? css(`--${tone}`));
@@ -665,25 +779,26 @@ function paintPart(part: Part): void {
           m.roughness = 0.15;
           m.metalness = 0.6;
         }
-        toned.set(tone, m);
+        if (role) neoInteriorFinish(m, role, tone);
+        toned.set(key, m);
       }
-      o.material = toned.get(tone)!;
+      o.material = toned.get(key)!;
     } else o.material = mat;
   });
   // Детали из чертежей AC — текстурами поверх формы.
   const detail: Record<string, () => THREE.Texture> = {
-    fuselage: () => cachedTexture(fuselagePaintKey(ev.definition, NO_LIVERY), () => fuselageTexture(ev.definition)),
+    fuselage: () => cachedTexture(fuselagePaintKey(ev.definition, NO_LIVERY), () => fuselageTexture(ev.definition,null,"body")),
     "wing.box": () => cachedTexture(`wing|${ev.definition.shapeSet ?? "a320"}`, wingTexture),
     "wing.highLift": () => cachedTexture(`wing|${ev.definition.shapeSet ?? "a320"}`, wingTexture),
     htail: () => cachedTexture(`htail|${ev.definition.shapeSet ?? "a320"}`, htailTexture),
-    vtail: () => cachedTexture(`fin|${ev.definition.shapeSet ?? "a320"}|${ev.definition.vtail.areaM2}|${ev.definition.vtail.spanM}|plain`, () => finLiveryTexture(PLAIN_FIN, model!.finXY)),
+    vtail: () => cachedTexture(`fin|${ev.definition.id}|${ev.definition.vtail.areaM2}|${ev.definition.vtail.spanM}|plain`, () => finMap(PLAIN_FIN)),
   };
-  if (detail[part.id]) {
+  if (detail[part.id] && !(part.id==="htail" && ev.definition.id==="a320neo")) {
     const tex = detail[part.id]();
     part.group.traverse((o) => {
       if (o instanceof THREE.Mesh) {
         const m = o.material as THREE.MeshStandardMaterial;
-        if (!m.map && !o.userData.tone && !o.geometry.userData.bellyPaint) {
+        if (!m.map && !o.userData.tone && !o.geometry.userData.bellyPaint && !o.geometry.userData.wingFinish) {
           m.map = tex;
           m.needsUpdate = true;
         }
@@ -764,6 +879,7 @@ function buildScene(repaint = false): void {
       disposeModel(previous, next);
     }
     model = next;
+    if (model.aircraftId === "a320neo") setCabinDaylight(cabinPanes(ev.definition, 1));
     geometryKey = key;
     scene.add(next.root);
     sceneEdges = edgeMaterial();
@@ -807,14 +923,14 @@ function buildScene(repaint = false): void {
 
 let edgesTimer = 0;
 function addEdges(m: AircraftModel, mat: THREE.LineBasicMaterial): void {
-  if (m !== model) return;
+  if (m !== model || componentView) return;
   for (const part of m.parts.values()) {
     // Фюзеляж гладкий — контурные линии на стыках таблицы дают ложные «кольца»; кресла и жгуты — слишком мелкие.
     if (part.id === "furnishings" || part.id === "electrical.harness" || part.id === "fuselage") continue;
     for (const o of part.group.children) {
       if (!(o instanceof THREE.Mesh)) continue;
       // At blade pitch a per-edge overlay obscures the rotor and guide rows.
-      if (o.geometry.userData.cockpitRole) continue;
+      if (o.geometry.userData.apuFinish || o.geometry.userData.cockpitRole || o.geometry.userData.leapFinish || o.geometry.userData.noseFinish || o.geometry.userData.wingFinish) continue;
       if (part.id === "engines" && (/-(compressor|stator|turbine-rotor|turbine-guide)$/.test(o.geometry.name) || o.geometry.name.startsWith("combustor-"))) continue;
       const edges = new THREE.LineSegments(new THREE.EdgesGeometry(o.geometry, 28), mat);
       edges.userData.isEdge = true;
@@ -865,10 +981,13 @@ const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 
  * Положение каждой детали: разбор (k), выпуск механизации и уборка шасси по фазе полёта.
  * Вызывается каждый кадр — фаза меняется плавно.
  */
-function pose(phase: { gear: number; flaps: number } = env.current, groundDrop = env.current.drop): void {
+function pose(phase: { gear: number; flaps: number } = env.current, groundDrop = env.current.drop, groundSpoilerTravel = 0): void {
   if (!model) return;
   const inspecting = inspectedMechanism();
+  const tail:TailAngles=isTailControl(inspecting) ?
+    {...neutralTail,[inspecting]:tailDegrees(inspecting,inspectionTravel[inspecting])} : neutralTail;
   const spoilers = inspecting === "spoilers";
+  const spoilerTravel = spoilers ? inspectionTravel.spoilers : groundSpoilerTravel;
   const k = state.interiorView || spoilers ? 0 : ease(state.explode);
   const retraction = (1 - (inspecting === "gear" ? inspectionTravel.gear : phase.gear)) * (1 - k);
   const flaps = spoilers ? PHASES.landing.flaps : inspecting === "highLift" ? inspectionTravel.highLift : phase.flaps;
@@ -907,6 +1026,8 @@ function pose(phase: { gear: number; flaps: number } = env.current, groundDrop =
       }
       if (part.id === "furnishings") {
         const role = o.geometry.userData.cabinRole;
+        if (role === "cabinPrint" || role === "liner" || role === "panes" || role === "ceiling" || role === "cabinTrim" || role === "serviceStrip")
+          o.visible = cabinView() || inspecting==="doors";
         if (role === "overheadBins") o.visible = !closeSeatView && !closeLavatory;
         if (role === "seats" || role === "wardrobe" || role === "lighting" || role === "floor" || role === "aisle") o.visible = !closeLavatory;
       }
@@ -920,10 +1041,15 @@ function pose(phase: { gear: number; flaps: number } = env.current, groundDrop =
       const origin = o.geometry.userData.reverserOrigin as THREE.Vector3 | undefined;
       if (origin) applyReverserMotion(o, inspectingReverser ? state.reverserDeployment : 0, origin);
       else o.position.set(0, 0, 0);
-      const door = o.geometry.userData.apuDoor;
-      if (door) {
-        o.quaternion.setFromAxisAngle(door.axis, door.angle * (inspecting === "apu" ? inspectionTravel.apu : 0));
-        o.position.copy(door.pivot).applyQuaternion(o.quaternion).negate().add(door.pivot);
+      if (o.geometry.userData.tailMount) applyTailMotion(o,tail);
+      const panel=o.geometry.userData.airframeDoor as DoorPanel|undefined;
+      if(panel){
+        const selected=inspecting==="doors" && panel.door.id===doorOptions.value;
+        applyDoorMotion(o,selected?inspectionTravel.doors:0);
+        o.visible=panel.action==="hold"?selected:!(cabinView()&&panel.door.cargo);
+      }
+      if (part.id==="apu" && (o.geometry.userData.apuDoor || o.geometry.userData.apuHatch || o.geometry.userData.apuLink)) {
+        applyApuMotion(o,inspecting==="apu"?inspectionTravel.apu:0,inspecting==="apu"?accessTravel:0);
       }
       o.position.x += (b?.x ?? 0) + (off?.x ?? o.geometry.userData.panelOffset ?? 0) * offsetFraction + (d?.x ?? 0) * flaps;
       o.position.y += (b?.y ?? 0) + (off?.y ?? 0) * offsetFraction + (d?.y ?? 0) * flaps;
@@ -932,9 +1058,10 @@ function pose(phase: { gear: number; flaps: number } = env.current, groundDrop =
       // посадка — 40° и 27°. Каретка выдвигается быстрее, чем растёт угол (так устроен Фаулер).
       const h = o.userData.hinge as HighLiftHinge | null;
       if (h) {
-        const extension = h.kind === "spoiler" ? (spoilers ? inspectionTravel.spoilers : 0) : flaps;
+        const extension = h.kind === "spoiler" ? spoilerTravel : flaps;
         applyHighLiftHinge(o, h, extension * (1 - kp));
       }
+      if (o.geometry.userData.spoilerDrive) applySpoilerDrive(o,spoilerTravel*(1-kp));
       if (o.userData.hideRetracted) o.visible = gearUp < 0.08;
       const profile = o.geometry.userData.gearProfile;
       const legTravel = profile ? gearLegTravel(profile, gearUp) : gearUp;
@@ -942,11 +1069,11 @@ function pose(phase: { gear: number; flaps: number } = env.current, groundDrop =
       if (r) {
         if (profile) o.rotation.set(0, 0, 0);
         o.rotation[r.axis] = r.angle * legTravel;
-        if (r.axis === "z") o.visible = !!o.geometry.userData.bayOpening || inspecting === "gear" || gearUp < 0.97;
+        if (r.axis === "z") o.visible = !!o.geometry.userData.bayOpening || !!o.geometry.userData.noseFinish || inspecting === "gear" || gearUp < 0.97;
       }
       if (o.geometry.userData.gearBrace) {
         applyGearBracePose(o, legTravel);
-        if (inspecting === "gear") o.visible = true;
+        if (inspecting === "gear" || o.geometry.userData.noseFinish) o.visible = true;
       }
       if (profile) applyGearBayPose(o, gearUp, unloaded);
     }
@@ -1001,6 +1128,9 @@ function applyLivery(natural: boolean): void {
         m.color.set(l?.belly ?? css(`--${p.family}`));
         return;
       }
+      if (o.geometry.userData.wingFinish) return;
+      if (o.geometry.userData.noseSkin) paintNoseMark(m, l?.artwork?.registration === "F-WNEW");
+      if (m.userData.leapMark) m.userData.leapMark.value = l?.artwork?.registration === "F-WNEW";
       const nacelleMap = id === "nacelles" && o.geometry.hasAttribute("uv1");
       m.color.set(nacelleMap && map && o.userData.tone !== "casing" ? "#ffffff" : color ?? css(`--${p.family}`));
       if (o.userData.tone === "casing") return;
@@ -1011,9 +1141,8 @@ function applyLivery(natural: boolean): void {
     });
   };
   if (l) {
-    paint("fuselage", "#ffffff", cachedTexture(fuselagePaintKey(def, l.id), () => fuselageTexture(def, l)));
-    const fin = model.finXY;
-    paint("vtail", "#ffffff", cachedTexture(`fin|${def.shapeSet ?? "a320"}|${def.vtail.areaM2}|${def.vtail.spanM}|${l.id}`, () => finLiveryTexture(l, fin)));
+    paint("fuselage", "#ffffff", cachedTexture(fuselagePaintKey(def, l.id), () => fuselageTexture(def,l,"body")));
+    paint("vtail", "#ffffff", cachedTexture(`fin|${def.id}|${def.vtail.areaM2}|${def.vtail.spanM}|${l.id}`, () => finMap(l)));
     const artwork = l.artwork;
     const nacelleMap = artwork?.nacelleBands
       ? cachedTexture(`nacelle|${l.id}`, () => nacelleBandTexture(artwork)) : null;
@@ -1021,10 +1150,27 @@ function applyLivery(natural: boolean): void {
     paint("wingtips", l.wingtip ?? l.fin[1]);
     for (const id of ["wing.box", "wing.highLift", "htail"]) paint(id, l.wing);
   } else {
-    paint("fuselage", null, cachedTexture(fuselagePaintKey(def, NO_LIVERY), () => fuselageTexture(def)));
-    paint("vtail", null, cachedTexture(`fin|${def.shapeSet ?? "a320"}|${def.vtail.areaM2}|${def.vtail.spanM}|plain`, () => finLiveryTexture(PLAIN_FIN, model!.finXY)));
+    paint("fuselage", null, cachedTexture(fuselagePaintKey(def, NO_LIVERY), () => fuselageTexture(def,null,"body")));
+    paint("vtail", null, cachedTexture(`fin|${def.id}|${def.vtail.areaM2}|${def.vtail.spanM}|plain`, () => finMap(PLAIN_FIN)));
     paint("nacelles", null, null);
     for (const id of ["wingtips", "wing.box", "wing.highLift", "htail"]) paint(id, null);
+  }
+  if(def.id==="a320neo"){
+    const hull=model!.parts.get("fuselage")!.group.children[0] as THREE.Mesh;
+    const leaf=cachedTexture("door|"+fuselagePaintKey(def,l?.id??NO_LIVERY),()=>fuselageTexture(def,l,"leaf"));
+    for(const o of model.parts.get("fuselage")!.group.children) {
+      if(!(o instanceof THREE.Mesh)||o.geometry.userData.airframeDoor?.finish!=="skin") continue;
+      const skin=o.material as THREE.MeshStandardMaterial;
+      skin.color.copy((hull.material as THREE.MeshStandardMaterial).color);
+      if(skin.map!==leaf) {skin.map=leaf;skin.needsUpdate=true;}
+    }
+    for(const o of model!.parts.get("apu")!.group.children) {
+      if(!(o instanceof THREE.Mesh)||o.geometry.userData.apuFinish!=="skin") continue;
+      const skin=o.material as THREE.MeshStandardMaterial;
+      const paint=hull.material as THREE.MeshStandardMaterial;
+      skin.color.copy(paint.color);
+      if(skin.map!==paint.map) {skin.map=paint.map;skin.needsUpdate=true;}
+    }
   }
 }
 
@@ -1128,47 +1274,64 @@ function evolutionHighlights(id: string): boolean {
 
 function applySelection(): void {
   if (!model) return;
+  interiorDirty = true;
   const accent = new THREE.Color(css("--accent"));
   const warn = new THREE.Color(css("--warn"));
   const bad = new THREE.Color(css("--bad"));
   const focus = state.focus;
   const inspectingBay = inspectingGearBay();
+  const exposeApu=state.drawerTab===TRAVEL_TAB && state.selected==="apu" && $<HTMLInputElement>("expose-apu").checked;
   const cockpit = reviewingCockpit();
   const cockpitCutaway = cockpit && !!model.captainView;
+  const doorInspection = inspectedMechanism()==="doors";
   const closeDetail = closeDetailView();
   document.documentElement.classList.toggle("spoiler-review", inspectingSpoilers());
   cockpitFill.visible = cockpitCutaway;
   env.group.visible = !cardPreview && state.selected !== "engines" && !inspectingCabin() && !inspectingSpoilers()
-    && (!cockpit || pilotView()) && !(state.drawerTab === TRAVEL_TAB && state.selected === "apu" && $<HTMLInputElement>("expose-apu").checked);
+    && (!cockpit || pilotView()) && !exposeApu;
   const assembledFan = !focus && state.selected !== "engines" && state.explode < 0.12;
   for (const part of model.parts.values()) {
-    part.group.visible = !cockpitCutaway || part.id === "instruments";
+    const cabinDoorView=cabinView() && part.id==="fuselage" && model.aircraftId==="a320neo";
+    part.group.visible = cabinView() ? cabinPart(part.id)||cabinDoorView :
+      doorInspection ? !hiddenDoorSystems.has(part.id) : !cockpitCutaway || part.id === "instruments";
     const on = part.id === state.selected || !!focus?.has(part.id) || evolutionHighlights(part.id);
     const t = tint.get(part.id);
-    const glass = inspectionGhost(part.id);
+    const glass = !cabinDoorView && inspectionGhost(part.id);
     const backdrop = engineBackdrop(part.id);
     part.group.traverse((o) => {
       if (o instanceof THREE.Mesh && !o.userData.isEdge) {
         if (part.id === "engines") {
           o.visible = state.selected !== "engines" || o.userData.side === (selectedSide || 1);
         }
+        if(part.id==="fuselage" && model?.aircraftId==="a320neo" && !o.geometry.userData.airframeDoor){
+          if(cabinDoorView && o.visible){o.userData.hiddenInCabin=true;o.visible=false;}
+          else if(!cabinDoorView && o.userData.hiddenInCabin){o.visible=true;delete o.userData.hiddenInCabin;}
+        }
         if (o.geometry.userData.gearWell) o.visible = !(inspectingBay && part.id === state.selected);
         const m = o.material as THREE.MeshStandardMaterial;
         const tone = o.userData.tone;
+        // Keep the educational spool colours available in the cutaway.
+        if (part.id === "engines" && model?.engineFlow.layout.style === "leap1a"
+          && (tone === "lp" || tone === "hp" || tone === "stator" || tone === "casing")) {
+          m.userData.cutawayColor ??= m.color.clone();
+          if (assembledFan) m.color.set("#282d32");
+          else m.color.copy(m.userData.cutawayColor);
+        }
         const fanFace = tone === "fanBlade" || tone === "fanSpinner";
-        if (fanFace) {
+        if (fanFace && !o.geometry.userData.leapFinish) {
           m.color.set(css(assembledFan ? `--${tone}` : "--lp"));
           m.metalness = 0.45;
           m.roughness = 0.5;
         }
         const base = m.userData.base as { opacity: number; transparent: boolean; depthWrite: boolean } | undefined;
         if (base) {
-          const faded = glass || backdrop;
+          const hatch=exposeApu && o.geometry.userData.apuZone==="door";
+          const faded = glass || backdrop || hatch;
           m.transparent = faded || base.transparent;
           const ghostOpacity = cockpit && part.id === "fuselage" && isCockpitGlazing(tone) ? .28
             : closeDetail && part.id !== "fuselage" ? .008
             : cockpit || state.drawerTab === CABIN_TAB || state.selected === "apu" ? .025 : .09;
-          m.opacity = faded ? Math.min(base.opacity, backdrop ? .04 : ghostOpacity) : base.opacity;
+          m.opacity = faded ? Math.min(base.opacity, hatch ? .075 : backdrop ? .04 : ghostOpacity) : base.opacity;
           m.depthWrite = !faded && base.depthWrite;
         }
         if (LIGHTS[tone]) {
@@ -1178,7 +1341,7 @@ function applySelection(): void {
           // Лёгкое свечение акцентом поверх собственного цвета детали; основное выделение — контур.
           m.emissive.copy(accent);
           const role = o.geometry.userData.cabinRole;
-          m.emissiveIntensity = closeDetail || role === "seats" || role === "galley" || role === "lavatory" ? .012 : .07;
+          m.emissiveIntensity = closeDetail || o.geometry.userData.apuFinish || role === "seats" || role === "galley" || role === "lavatory" ? .012 : .07;
         } else if ((t === "warn" || t === "bad") && !(fanFace && assembledFan)) {
           m.emissive.copy(t === "bad" ? bad : warn);
           m.emissiveIntensity = 0.4;
@@ -1263,11 +1426,45 @@ function syncInteriorButtons(): void {
     const view = interiorViewFor(button.dataset.interiorView);
     button.setAttribute("aria-pressed", String(view === state.interiorView));
     if (view === "pilot") button.hidden = !availableCaptainView();
+    if (view === "deck" || consoleView(view) || cabinView(view)) button.hidden = model?.aircraftId !== "a320neo";
   }
 }
 
-function setPilotCamera(view?: CaptainView): void {
+function interiorCamera(view: InteriorView | null): CaptainView | undefined {
+  if (!model || !insideView(view)) return;
+  if (view === "pilot") return availableCaptainView();
+  if (model.aircraftId !== "a320neo") return;
+  const point = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+  const station = consoleView(view);
+  if (station) return { eye: new THREE.Vector3().fromArray(station.eye), direction: new THREE.Vector3().fromArray(station.look) };
+  if (view === "deck") return { eye: point(3.70, .69, 0), direction: point(-1, -.24, 0) };
+  const { floorY, rows } = model.cabin;
+  if (!rows.length) return;
+  // Anchor the passenger viewpoints to the selected layout and its actual row pitch.
+  if (view === "passenger") {
+    const panes = cabinPanes(result.ev.definition, 1);
+    // Find a seat with a clear view of a pane a little forward of the eye.
+    const options = rows.slice(3, 10);
+    const score = (row: typeof rows[number]) =>
+      Math.min(...panes.map(w => Math.abs(row.x0 + .35 - (w.x0 + w.x1) / 2 - .23)));
+    const row = options.sort((a,b) => score(a)-score(b))[0] ?? rows[0];
+    return { eye: point(row.x0 + .35, floorY + 1.17, 1.425), direction: point(-1, .07, 1.07) };
+  }
+  if (view === "frontrow") return { eye: point(rows[0].x0 - .91, floorY + 1.39, .03), direction: point(1, -.165, 0) };
+  return { eye: point(rows[Math.floor(rows.length * .72)].x0, floorY + 1.47, 0), direction: point(-1, -.075, 0) };
+}
+
+let interiorPass: ReturnType<typeof interiorShadows> | undefined;
+let interiorDirty = true;
+controls.addEventListener("change", () => { interiorDirty = true; });
+function setInteriorCamera(view?: CaptainView): void {
   const inside = !!view;
+  interiorDirty = true;
+  if (inside && model?.aircraftId === "a320neo") interiorPass ??= interiorShadows();
+  else if (interiorPass) {
+    interiorPass.dispose();
+    interiorPass = undefined;
+  }
   const overlay = $<HTMLDetailsElement>("cockpit-view-controls");
   (inside ? overlay : $("interior-views-home")).append($("interior-views"));
   overlay.hidden = !inside;
@@ -1275,27 +1472,39 @@ function setPilotCamera(view?: CaptainView): void {
   document.documentElement.classList.toggle("cockpit-review", inside);
 
   const canvas = renderer.domElement;
+  $("console-zoom-label").hidden = !consoleView();
+  $("cockpit-view-title").textContent = pilotView() && model?.aircraftId === "a320neo"
+    ? "Виды самолёта · без индикации" : "Виды самолёта";
+  if (camera.zoom !== 1) {
+    camera.zoom = 1;
+    camera.updateProjectionMatrix();
+  }
+  $<HTMLInputElement>("console-zoom").value = "1";
   controls.enablePan = controls.enableZoom = !inside;
   if (view) {
-    // The short, locked orbit keeps head turns inside the pilot's eye box.
+    // Keep head turns inside the space around the viewer's eyes.
     const radius = .018;
     const forward = view.direction.clone().normalize();
     camera.position.copy(view.eye);
     controls.target.copy(view.eye).addScaledVector(forward, radius);
-    controls.minDistance = controls.maxDistance = radius;
-    controls.minAzimuthAngle = .55;
-    controls.maxAzimuthAngle = 2.45;
-    controls.minPolarAngle = .69;
-    controls.maxPolarAngle = 2.10;
+    // OrbitControls reports a zoom every frame if both limits are exactly
+    // equal and the recomputed length differs by a rounding error.
+    controls.minDistance = radius - 1e-6;
+    controls.maxDistance = radius + 1e-6;
+    controls.minAzimuthAngle = cabinView() ? -Infinity : .55;
+    controls.maxAzimuthAngle = cabinView() ? Infinity : 2.45;
+    controls.minPolarAngle = cabinView() ? .35 : consoleView() ? .04 : .64;
+    controls.maxPolarAngle = cabinView() ? 2.7 : consoleView() ? 3.10 : 2.10;
     camera.near = .035;
     const sky = new THREE.Color("#a8c6dd");
     scene.background = sky;
     if (scene.fog instanceof THREE.Fog) {
-      exteriorFogColor = scene.fog.color.clone();
+      exteriorFogColor ??= scene.fog.color.clone();
       scene.fog.color.copy(sky);
     }
     canvas.tabIndex = 0;
-    canvas.setAttribute("aria-label", `Вид из кресла левого пилота ${aircraftLabel(state.aircraftId)}`);
+    const label = interiorViewButtons.find(b => b.dataset.interiorView === state.interiorView)?.textContent;
+    canvas.setAttribute("aria-label", [aircraftLabel(state.aircraftId), label].join(" · "));
   } else {
     controls.minDistance = 0;
     controls.maxDistance = Infinity;
@@ -1316,10 +1525,25 @@ function setPilotCamera(view?: CaptainView): void {
   if (inside) canvas.focus({ preventScroll: true });
 }
 
+// Inspect small legends without moving the eye through controls or panels.
+function setConsoleZoom(value: number) {
+  camera.zoom = THREE.MathUtils.clamp(value, 1, 5);
+  $<HTMLInputElement>("console-zoom").value = String(camera.zoom);
+  camera.updateProjectionMatrix();
+  interiorDirty = true;
+}
+$("console-zoom").addEventListener("input", e => setConsoleZoom((e.target as HTMLInputElement).valueAsNumber));
+renderer.domElement.addEventListener("wheel", e => {
+  if (!consoleView() || e.ctrlKey || e.metaKey) return;
+  e.preventDefault();
+  const amount = e.deltaY * (e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1);
+  setConsoleZoom(camera.zoom * Math.exp(-amount * .0025));
+}, { passive: false });
+
 function openInteriorView(view: InteriorView | null, zone: CabinZone = "front"): void {
-  if (view === "pilot" && !availableCaptainView()) return;
+  if (insideView(view) && !interiorCamera(view)) return;
   select(view ? interiorParts[view] : null, 0, view ? { view, zone } : undefined);
-  if (view === "pilot") $<HTMLDetailsElement>("cockpit-view-controls").open = false;
+  if (insideView(view)) $<HTMLDetailsElement>("cockpit-view-controls").open = false;
 }
 
 function select(id: string | null, hitSide = 0, interior?: { view: InteriorView; zone: CabinZone }, preferredTab?: string): void {
@@ -1334,9 +1558,7 @@ function select(id: string | null, hitSide = 0, interior?: { view: InteriorView;
     mobilePose = null;
     aim = null;
     cameraFrameReady = false;
-    if (view !== previousView && (view === "pilot" || previousView === "pilot")) {
-      setPilotCamera(view === "pilot" ? availableCaptainView() : undefined);
-    }
+    if (insideView(view) || insideView(previousView)) setInteriorCamera(interiorCamera(view));
   }
   const showingAll = mobileLayout.matches && (mobileAllLevers || !$("mobile-settings-panel").hidden);
   if (mobileLayout.matches) { closeMobileConstraints(); $("mobile-results-panel").hidden = true; $("mobile-settings-panel").hidden = true; mobileAllLevers = false; }
@@ -1359,10 +1581,11 @@ function select(id: string | null, hitSide = 0, interior?: { view: InteriorView;
     const groups = linkedGroups(state.selected);
     state.drawerOpen = mobileLayout.matches
       ? !interior && state.selected !== "engines"
-      : view !== "pilot" && view !== "cockpit";
+      : !insideView(view) && view !== "cockpit";
     state.drawerTab = preferredTab && groups.includes(preferredTab) ? preferredTab : groups[0] ?? ABOUT_TAB;
+    if (inspectedMechanism()==="doors") aimAtDoor();
     if (inspectingSpoilers()) aimAtSpoilers();
-    if (cabinPart(state.selected) || state.selected === "apu") {
+    if (!cabinView() && (cabinPart(state.selected) || state.selected === "apu")) {
       $<HTMLSelectElement>("cabin-zone").value = interior?.zone ?? (state.selected === "operatorItems" ? "front" : "all");
       aimInside();
     }
@@ -1444,13 +1667,15 @@ function sceneFrameArea(): SceneFrameArea {
 
 function frameCamera(): void {
   if (!model || cameraInteracting) return;
-  if (pilotView()) {
+  if (insideView()) {
     const aspect = viewport.clientWidth / viewport.clientHeight;
     if (!Number.isFinite(aspect) || aspect <= 0) return;
     camera.aspect = aspect;
-    const horizontalFov = aspect < .85 ? 100 : 105;
+    const station = consoleView();
+    const horizontalFov = station?.width ?? (cabinView() ? (aspect < .85 ? 77 : 96)
+      : state.interiorView === "deck" ? (aspect < .85 ? 87 : 99) : aspect < .85 ? 100 : 105);
     const verticalFov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(horizontalFov / 2)) / aspect));
-    camera.fov = THREE.MathUtils.clamp(verticalFov, 50, 126);
+    camera.fov = THREE.MathUtils.clamp(verticalFov, station?.height ?? 50, cabinView() ? 105 : model.aircraftId === "a320neo" ? 111 : 126);
     camera.clearViewOffset();
     camera.updateProjectionMatrix();
     cameraFrameReady = true;
@@ -1463,6 +1688,9 @@ function frameCamera(): void {
   const spoilers = inspectingSpoilers() ? subject.children.filter(mesh =>
     mesh.userData.hinge?.kind === "spoiler" && (!selectedSide || mesh.userData.side === selectedSide)) : [];
   const subjectPoints = () => {
+    if(inspectedMechanism()==="doors")return subject.children.filter(m=>m instanceof THREE.Mesh &&
+      m.geometry.userData.airframeDoor?.door.id===doorOptions.value && m.geometry.userData.airframeDoor?.action!=="hold")
+      .flatMap(m=>meshFramePoints(m));
     if (spoilers.length) return spoilers.flatMap(mesh => meshFramePoints(mesh));
     const points = meshFramePoints(subject, selectedSide);
     if (engineFlow?.group.visible) points.push(...meshFramePoints(engineFlow.group));
@@ -1483,7 +1711,7 @@ function frameCamera(): void {
     pose();
   }
   const mechanism = selected ? inspectedMechanism(selected.id) : null;
-  if (mechanism === "gear" || mechanism === "spoilers") {
+  if (mechanism === "gear" || mechanism === "doors" || mechanism === "spoilers" || isTailControl(mechanism)) {
     // Fit the whole sweep once so comparisons and slider movement share the camera.
     const extension = inspectionTravel[mechanism];
     for (const sample of [0, .25, .5, .75, 1]) {
@@ -1588,7 +1816,9 @@ function linkedControls(id: string | null): Control[] {
 function linkedGroups(id: string | null): string[] {
   const groups: string[] = [...new Set(linkedControls(id).map((c) => c.group))];
   if (hasGroundSpoilers(id)) groups.unshift(SPOILERS_TAB);
+  if (mechanismFor(id)==="elevator") groups.unshift(TRIM_TAB);
   if (mechanismFor(id)) groups.unshift(TRAVEL_TAB);
+  if(state.aircraftId==="a320neo"&&id==="fuselage")groups.push(DOORS_TAB);
   if (cabinPart(id)) groups.unshift(CABIN_TAB);
   if (id === "nacelles" && model?.parts.get(id)?.group.children.some(o =>
     o instanceof THREE.Mesh && o.geometry.userData.reverserOrigin)) groups.unshift(REVERSER_TAB);
@@ -1833,18 +2063,32 @@ $("cabin-zone").addEventListener("change", () => {
   aimInside();
   requestCameraFrame();
 });
+function aimAtDoor(){
+  const side=doorOptions.value.endsWith("L")?1:-1;
+  const direction=new THREE.Vector3(.26,.08,side).normalize();
+  camera.position.copy(controls.target).addScaledVector(direction,Math.max(3,camera.position.distanceTo(controls.target)));
+  controls.update();
+}
+doorOptions.addEventListener("change",()=>{pose();aimAtDoor();requestCameraFrame();});
 $("expose-apu").addEventListener("change", applySelection);
+$("apu-access-range").addEventListener("input",event=>{
+  accessTravel=(event.currentTarget as HTMLInputElement).valueAsNumber/100;
+  $("apu-access-position").textContent=Math.round(accessTravel*100)+"%";
+  pose();
+});
 const spoilerPositionButtons = Array.from($("spoiler-comparison").querySelectorAll<HTMLButtonElement>("button"));
 function syncTravelPosition(mechanism: InspectionMechanism): void {
   const pct = Math.round(100 * inspectionTravel[mechanism]);
   $<HTMLInputElement>("travel-range").value = String(pct);
-  $("travel-position").textContent = pct + "%";
+  $("travel-position").textContent = isTailControl(mechanism) ?
+    tailReading(mechanism,tailDegrees(mechanism,inspectionTravel[mechanism])) : pct + "%";
   if (mechanism === "spoilers") for (const button of spoilerPositionButtons) {
     button.setAttribute("aria-pressed", String(pct === Number(button.dataset.spoilerPosition)));
   }
 }
 function setInspectionTravel(mechanism: InspectionMechanism, percent: number): void {
-  inspectionTravel[mechanism] = percent / 100;
+  const center=mechanism==="elevator"?17/47:mechanism==="trim"?4/17.5:.5;
+  inspectionTravel[mechanism] = isTailControl(mechanism) && percent===Math.round(100*center) ? center : percent/100;
   syncTravelPosition(mechanism);
   pose();
 }
@@ -1895,6 +2139,7 @@ function renderLevers(): void {
   for (const b of $("drawer-tabs").querySelectorAll<HTMLButtonElement>("button"))
     b.onclick = () => {
       state.drawerTab = b.dataset.dtab!;
+      if(state.drawerTab===DOORS_TAB) aimAtDoor();
       if (inspectingSpoilers()) aimAtSpoilers();
       applySelection();
       renderLevers();
@@ -1907,10 +2152,12 @@ function renderLevers(): void {
   $("detail").hidden = !about;
   const mechanism = inspectedMechanism(sel);
   $("travel-panel").hidden = !mechanism;
+  doorOptions.hidden=mechanism!=="doors";
   $("spoiler-comparison").hidden = mechanism !== "spoilers";
   const cabin = state.drawerTab === CABIN_TAB && cabinPart(sel);
   $("cabin-panel").hidden = !cabin;
   $("apu-cutaway-view").hidden = mechanism !== "apu";
+  $("apu-access-view").hidden = mechanism !== "apu" || state.aircraftId!=="a320neo";
   const inspectingMounts = state.drawerTab === MOUNTS_TAB;
   $("pylon-panel").hidden = !inspectingMounts;
   $("levers").hidden = about || reverser || inspectingMounts || !!mechanism || cabin;
@@ -1932,6 +2179,17 @@ function renderLevers(): void {
     drawer.dataset.content = mechanism === "spoilers" ? "spoilers" : "travel";
     $("gear-bay-view").hidden = mechanism !== "gear" || state.selected !== "gear.main";
     syncTravelPosition(mechanism);
+    if(mechanism==="doors"){
+      $("travel-label").textContent="Открытие";
+      $("travel-hint").textContent="Надкрыльные люки снимаются внутрь салона. Ход показан схематично.";
+      return;
+    }
+    if (isTailControl(mechanism)) {
+      const [name,low,high]=tailRanges[mechanism];
+      $("travel-label").textContent=name;
+      $("travel-hint").textContent=tailReading(mechanism,low)+" — "+tailReading(mechanism,high)+".";
+      return;
+    }
     if (mechanism === "spoilers") {
       $("travel-label").textContent = "Выпуск спойлеров";
       $("travel-hint").textContent = "Крыло в посадочной конфигурации. Полный выпуск панелей — 50°.";
@@ -1939,7 +2197,7 @@ function renderLevers(): void {
     }
     $("travel-label").textContent = mechanism === "gear" ? "Выпуск шасси" : "Выпуск механизации крыла";
     if (mechanism === "apu" && model) {
-      $("travel-label").textContent = model.apu.name + " · створки воздухозаборника";
+      $("travel-label").textContent = model.apu.name + (state.aircraftId==="a320neo" ? " · впускная створка" : " · створки воздухозаборника");
       $("travel-hint").textContent = model.apu.note + " 0% — закрыто, 100% — открыто.";
       return;
     }
@@ -2721,7 +2979,7 @@ renderer.domElement.addEventListener("pointerdown", (e) => (downAt = { x: e.clie
 renderer.domElement.addEventListener("pointerup", (e) => {
   const start = downAt;
   downAt = null;
-  if (cardPreview || reviewingCockpit() || !start || !model) return;
+  if (cardPreview || componentView || cabinView() || reviewingCockpit() || !start || !model) return;
   const moved = Math.hypot(e.clientX - start.x, e.clientY - start.y);
   if (moved > 4) return;
   const r = renderer.domElement.getBoundingClientRect();
@@ -2734,7 +2992,7 @@ renderer.domElement.addEventListener("pointerup", (e) => {
 
 let hoverFrame = 0;
 renderer.domElement.addEventListener("pointermove", (e) => {
-  if (cardPreview || reviewingCockpit() || !model || downAt) return;
+  if (cardPreview || componentView || cabinView() || reviewingCockpit() || !model || downAt) return;
   cancelAnimationFrame(hoverFrame);
   hoverFrame = requestAnimationFrame(() => {
     const r = renderer.domElement.getBoundingClientRect();
@@ -2752,22 +3010,22 @@ renderer.domElement.addEventListener("pointermove", (e) => {
 
 window.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  if (pilotView()) {
+  if (insideView()) {
     const menu = $<HTMLDetailsElement>("cockpit-view-controls");
     if (menu.open) {
       menu.open = false;
       menu.querySelector("summary")?.focus({ preventScroll: true });
-    } else openInteriorView("cockpit");
+    } else openInteriorView(cabinView() ? "seats" : "cockpit");
   } else if (state.interiorView) openInteriorView(null);
   else if (state.selected) select(state.selected);
 });
 for (const button of interiorViewButtons) {
   button.addEventListener("click", event => {
-    const wasPilot = pilotView();
+    const wasInside = insideView();
     openInteriorView(interiorViewFor(button.dataset.interiorView));
-    if (!pilotView() && event.detail === 0) {
+    if (!insideView() && event.detail === 0) {
       if (mobileLayout.matches) $("mobile-options").focus({ preventScroll: true });
-      else if (wasPilot) button.focus({ preventScroll: true });
+      else if (wasInside) button.focus({ preventScroll: true });
     }
   });
 }
@@ -2944,6 +3202,7 @@ try {
   /* без сохранения */
 }
 if (cardPreview) state.livery = "blue";
+if (componentView) state.livery = "airbus-f-wnew";
 
 function paintId(aircraftId: string): string {
   return selectedLiveryId(aircraftId, state.livery, document.documentElement.dataset.theme === "light");
@@ -3027,7 +3286,7 @@ function route(): void {
   const h = location.hash;
   const method = h.startsWith("#method") || h.startsWith("#m-") || h.startsWith("#src-");
   const evolving = !cardPreview && h === "#evolution";
-  if ((method || evolving) && pilotView()) openInteriorView(null);
+  if ((method || evolving) && insideView()) openInteriorView(null);
   document.body.classList.toggle("method-mode", method);
   $("method").hidden = !method;
   const activeSection = method ? "nav-method" : evolving ? "nav-evolution" : "nav-model";
@@ -3088,6 +3347,8 @@ function applyTheme(): void {
 }
 
 function resize(): void {
+  if (componentView) return;
+  interiorDirty = true;
   const { clientWidth: w, clientHeight: h } = viewport;
   if (w <= 0 || h <= 0) return;
   renderer.setSize(w, h);
@@ -3136,13 +3397,13 @@ const reviewPart = launchParams.get("part");
 const spoilerReview = reviewView === "spoilers" && hasGroundSpoilers(reviewPart);
 if (launchView) {
   openInteriorView(launchView, reviewZone);
-} else if (isLocalReview && (reviewPart === "engines" || reviewPart === "nacelles" || reviewPart === "pylons" || cabinPart(reviewPart) || mechanismFor(reviewPart))) {
+} else if (isLocalReview && (reviewPart === "engines" || reviewPart === "nacelles" || reviewPart === "pylons" || cabinPart(reviewPart) || mechanismFor(reviewPart)||editorDoor)) {
   const extension = launchParams.get("extension");
-  const mechanism = spoilerReview ? "spoilers" : mechanismFor(reviewPart);
+  const mechanism = editorDoor?"doors":spoilerReview ? "spoilers" : mechanismFor(reviewPart);
   if (mechanism && extension !== null && /^(?:100|[1-9]?\d)$/.test(extension)) {
     inspectionTravel[mechanism] = Number(extension) / 100;
   }
-  select(reviewPart === "pylons" ? "nacelles" : reviewPart, 0, undefined, spoilerReview ? SPOILERS_TAB : undefined);
+  select(reviewPart === "pylons" ? "nacelles" : reviewPart, 0, undefined, editorDoor?DOORS_TAB:spoilerReview ? SPOILERS_TAB : undefined);
   if (cabinPart(reviewPart) && reviewZone) {
     $<HTMLSelectElement>("cabin-zone").value = reviewZone;
     renderLevers();
@@ -3221,7 +3482,33 @@ function recordRenderedUpdate(): void {
   }
 }
 
-if (cardPreview) {
+if (componentView && model) {
+  env.setTheme(false);
+  env.update(15,false);
+  pose();
+  if (doorView) {
+    env.group.visible=false;
+    inspectDoors(doorView,model,renderer,scene,camera,controls,sun);
+  } else if (apuView) {
+    env.group.visible=false;
+    inspectApu(apuView,model,renderer,scene,camera,controls,sun);
+  } else if (tailView) {
+    env.group.visible=false;
+    inspectTail(tailView,model,renderer,scene,camera,controls,sun);
+  } else if (wingView) {
+    env.group.visible=false;
+    inspectWing(wingView,model,renderer,scene,camera,controls,sun,
+      (flaps,spoilers)=>pose({gear:1,flaps},0,spoilers));
+  } else if (mainGearView) {
+    env.group.visible=false;
+    inspectMainGear(mainGearView,model,renderer,scene,camera,controls,sun,
+      gear => pose({gear,flaps:0},0));
+  } else if (noseGearView) {
+    env.group.visible=false;
+    inspectNoseGear(noseGearView,model,renderer,scene,camera,controls,sun,
+      gear => pose({gear,flaps:0},0));
+  } else if (leapView) inspectLeap(leapView,model,renderer,scene,camera,controls,sun,reduceMotion);
+} else if (cardPreview) {
   // The card is a still scene. Draw only when the viewport or the orbit changes.
   const draw = () => {
     renderer.render(scene, camera);
@@ -3255,11 +3542,21 @@ if (cardPreview) {
       if (eng)
         for (const o of eng.group.children) {
           const sp = o.userData.spin as "lp" | "hp" | null;
-          if (sp) o.rotation.x += SPIN[sp] * dt;
+          if (sp) {
+            const reverse = model.engineFlow.layout.style === "leap1a";
+            o.rotation.x += SPIN[sp] * dt * (reverse ? -1 : 1);
+          }
         }
     }
     controls.update();
-    renderer.render(scene, camera);
+    if (interiorPass) {
+      const blend = THREE.MathUtils.smoothstep(env.current.drop, 28, 135);
+      const refresh = interiorDirty || blend < 1 || cruiseBlend.value !== blend;
+      cruiseBlend.value = blend;
+      const skyDt = state.spin && !reduceMotion ? dt * blend : 0;
+      interiorPass.render(renderer, scene, camera, cabinView(), refresh, skyDt);
+      interiorDirty = false;
+    } else renderer.render(scene, camera);
     labelRenderer.render(scene, camera);
     recordRenderedUpdate();
     declutter(performance.now());

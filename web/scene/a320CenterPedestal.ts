@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { a320NeoPedestal } from "./a320NeoPedestal.ts";
 
 type Tone =
   | "cockpitSlate"
@@ -70,7 +71,7 @@ function pedestalShell(sections: Section[]) {
  * Static A320-214 pedestal. Layout and shapes are based on cockpit photographs.
  * Stations and cross-sections are fitted to the cabin model in metres.
  */
-export function a320CenterPedestal(): THREE.BufferGeometry[] {
+export function a320CenterPedestal(neo = false): THREE.BufferGeometry[] {
   const out: THREE.BufferGeometry[] = [];
 
   function add(geometry: THREE.BufferGeometry, tone: Tone) {
@@ -130,6 +131,26 @@ export function a320CenterPedestal(): THREE.BufferGeometry[] {
         marking(surface, x + along, z + across, 0.0045, 0.0045, 0.009, "cockpitMetal");
       }
     }
+  }
+
+  if (neo) {
+    add(pedestalShell([
+      [FORWARD_X, forwardTop(FORWARD_X), .244, .215],
+      [2.40, forwardTop(2.40), .254, .221],
+      [BREAK_X, forwardTop(BREAK_X), .257, .228],
+      [2.725, aftTop(2.725), .257, .228],
+      [3.085, aftTop(3.085), .257, .222],
+      [3.120, aftTop(3.120), .242, .211],
+      [3.39, aftTop(3.39), .242, .207],
+      [3.465, aftTop(3.465) - .010, .222, .198],
+      [AFT_X, aftTop(AFT_X) - .043, .197, .191],
+    ]), "cockpitSlate");
+    for (const side of [-1, 1]) {
+      face(forwardTop, 2.510, side * .241, .332, .011, "cockpitTrim", .010);
+      face(aftTop, 2.905, side * .244, .360, .011, "cockpitTrim", .010);
+      face(aftTop, 3.258, side * .226, .272, .011, "cockpitTrim", .010);
+    }
+    return [...out, ...a320NeoPedestal(forwardTop, aftTop)];
   }
 
   add(pedestalShell([

@@ -24,6 +24,8 @@ export interface Feature {
   x1: number;
   y0: number;
   y1: number;
+  /** Side elevation in metres, when the drawing includes a traced perimeter. */
+  poly?: number[][] | null;
 }
 
 export interface ShapeSet {
@@ -122,6 +124,7 @@ const A = A320.ceo;
 // поэтому труба фюзеляжа идёт по низу цилиндра — иначе всё нижнее сечение «проседает» и на борту появляется излом.
 const A320_FUS = {
   ...A.fuselage,
+  tipBlendM: 0.1, noseSegments: 112,
   bottom: A.fuselage.x.map((x, i) => (x > 11.5 && x < 21.0 ? Math.max(A.fuselage.bottom[i], -2.073) : A.fuselage.bottom[i])),
 };
 const A320_SET: ShapeSet = {
@@ -136,6 +139,13 @@ const A320_SET: ShapeSet = {
   plugAft: 23.0,
   features: A.features.filter((f) => f.kind !== "cockpit"),
   cockpit: {
+    // Shared windscreen pillar from AC 2-2-0. Side slopes are an estimated
+    // fit inside the loft at the rear edges of the two lateral panes.
+    planarGlazing: true,
+    sideJunction: { top: [2.229, 0.865], bottom: [1.88, 0.419] },
+    sideSlopeX: [0.47, 0.245],
+    sillBlendM: 0.18,
+    glassInsetM: 0.028,
     windscreen: [
       [0.07, 0.872],
       [0.719, 0.932],

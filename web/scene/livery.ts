@@ -183,16 +183,16 @@ export function stripeY(x: number, L: number): number {
 // Область рисования логотипа в координатах вида сбоку чертежа (x — от носа, y — от оси фюзеляжа) — из набора контуров.
 const PPM = 110;
 
-function finArtwork(l: Livery, mirrorText: boolean): HTMLCanvasElement {
+function finArtwork(l: Livery, mirrorText: boolean, scale = PPM, panelLines = true): HTMLCanvasElement {
   const FIN_BOX = S().fin.box;
-  const W = Math.round((FIN_BOX.x1 - FIN_BOX.x0) * PPM);
-  const H = Math.round((FIN_BOX.y1 - FIN_BOX.y0) * PPM);
+  const W = Math.round((FIN_BOX.x1 - FIN_BOX.x0) * scale);
+  const H = Math.round((FIN_BOX.y1 - FIN_BOX.y0) * scale);
   const cv = document.createElement("canvas");
   cv.width = W;
   cv.height = H;
   const g = cv.getContext("2d")!;
   // Метры → пиксели (y вверх).
-  g.setTransform(PPM, 0, 0, -PPM, -FIN_BOX.x0 * PPM, FIN_BOX.y1 * PPM);
+  g.setTransform(scale, 0, 0, -scale, -FIN_BOX.x0 * scale, FIN_BOX.y1 * scale);
   const grad = g.createLinearGradient(0, FIN_BOX.y1, 0, FIN_BOX.y0);
   grad.addColorStop(0, l.fin[0]);
   grad.addColorStop(1, l.fin[1]);
@@ -219,7 +219,7 @@ function finArtwork(l: Livery, mirrorText: boolean): HTMLCanvasElement {
       },
     });
   } else if (l.logo !== false) drawLogo(g, l, mirrorText);
-  drawHinges(g, l);
+  if (panelLines) drawHinges(g, l);
   return cv;
 }
 
@@ -297,7 +297,20 @@ function drawHinges(g: CanvasRenderingContext2D, l: Livery): void {
  * Текстура киля: верхняя половина — правый борт, нижняя — левый. finXY переводит (u, v) развёртки киля
  * в координаты вида сбоку AC.
  */
-export function finLiveryTexture(l: Livery, finXY: (u: number, v: number) => [number, number]): THREE.CanvasTexture {
+export function finLiveryTexture(l: Livery, finXY: (u: number, v: number) => [number, number], planarPPM?: number): THREE.CanvasTexture {
+  // A planar fin already uses the drawing's coordinate frame. Rotate the
+  // vector art directly into its two islands without nearest-pixel resampling.
+  if (planarPPM) {
+    const right = finArtwork(l, true, planarPPM, false);
+    const out = document.createElement("canvas");
+    out.width = right.height;
+    out.height = 2 * right.width;
+    const g = out.getContext("2d")!;
+    g.setTransform(0, 1, -1, 0, out.width, 0);
+    g.drawImage(right, 0, 0);
+    g.drawImage(finArtwork(l, false, planarPPM, false), right.width, 0);
+    return finTexture(out);
+  }
   const FIN_BOX = S().fin.box;
   const W = 1024;
   const H = 1024;
@@ -331,6 +344,10 @@ export function finLiveryTexture(l: Livery, finXY: (u: number, v: number) => [nu
     }
   }
   og.putImageData(img, 0, 0);
+  return finTexture(out);
+}
+
+function finTexture(out: HTMLCanvasElement) {
   const t = new THREE.CanvasTexture(out);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;

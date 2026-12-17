@@ -69,7 +69,7 @@ for (const id of Object.keys(AIRCRAFT)) {
     for (const assembly of ["gear.main", "gear.nose"]) {
       const parts = model.parts.get(assembly)!.group.children as THREE.Mesh[];
       const wheels = parts.filter(m => m.geometry.name === "tyre");
-      const doors = parts.filter(m => m.geometry.userData.gearDoor || (m.userData.retract && m.geometry.name.endsWith("-door")));
+      const doors = parts.filter(m => m.geometry.userData.gearDoor || m.geometry.userData.mainPanel || (m.userData.retract && m.geometry.name.endsWith("-door")));
       assert.ok(doors.length >= (id.startsWith("b737") && assembly === "gear.nose" ? 2 : 4), `${id} ${assembly}: ${doors.length} doors`);
       for (const m of [...wheels, ...doors]) m.geometry.computeBoundingBox();
       const worst = new Map<string, [number, number]>();

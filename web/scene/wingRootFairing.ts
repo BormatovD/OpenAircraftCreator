@@ -5,19 +5,20 @@ import { surfacePoint, type SurfaceShape } from "./shapes.ts";
  * feathers into the fixed wing inboard of the main leg. The transverse
  * curvature is illustrative; the planform comes from each aircraft’s ShapeSet. */
 export function wingRootFairing(wing: SurfaceShape, wingWidth: number, sideZ: number, legZ: number,
-  tandem: boolean, bodyWidthAt: (x: number, y: number) => number) {
+  tandem: boolean, bodyWidthAt: (x: number, y: number) => number, fixedChordFrom?: number, flushLap = false) {
   const root = wing.planform!(sideZ / wingWidth);
   const leading = wing.root.x + root.le, chord = root.chord;
   const chordFraction = (x: number) => (x - leading) / chord;
-  const fullness = (v: number) => THREE.MathUtils.smoothstep(v, 0, .15)
+  const fullness = (v: number) => THREE.MathUtils.smoothstep(v, fixedChordFrom ?? 0,
+    fixedChordFrom === undefined ? .15 : fixedChordFrom + .22)
     * (1 - THREE.MathUtils.smoothstep(v, tandem ? .94 : .85, 1));
   // The lip is narrow at the nose and wider over the aft part of the root.
   // Scale the blend with the installed root chord, clipped to the available
   // fixed span. The 737 trunnion lies considerably closer to the sidewall.
   const scale = Math.min(chord / 6.03, (legZ - sideZ - .12) / 1.1);
   const outerEdge = (v: number) => sideZ + scale * (.42 + .68 * THREE.MathUtils.smoothstep(v, .1, .78)) * fullness(v);
-  const rise = (x: number, z: number) => {
-    const v = chordFraction(x), height = fullness(v);
+  const profile = (v: number, z: number) => {
+    const height = fullness(v);
     const width = outerEdge(v) - sideZ;
     if (width < .001) return 0;
     const t = THREE.MathUtils.clamp((z - sideZ) / width, -.22, 1);
@@ -27,19 +28,44 @@ export function wingRootFairing(wing: SurfaceShape, wingWidth: number, sideZ: nu
     const crown = THREE.MathUtils.lerp(.36, shoulder, THREE.MathUtils.smoothstep(v, .16, .72));
     return height * Math.sqrt(scale) * crown * (1 - t) ** 2;
   };
+  const localChordFraction = (x: number, z: number) => {
+    // The dihedral offsets the upper skin inward along z by the local half-thickness.
+    // Recover the span coordinate used by surfacePoint before sampling the fairing profile.
+    let u = z / wingWidth;
+    for (let i = 0; i < 2; i++) {
+      const { le, chord } = wing.planform!(u);
+      const v = THREE.MathUtils.clamp((x - wing.root.x - le) / chord, 0, 1);
+      u += (z - surfacePoint(wing, u, v, true).z) / wingWidth;
+    }
+    const { le, chord } = wing.planform!(u);
+    return (x - wing.root.x - le) / chord;
+  };
+  const rise = (x: number, z: number) => profile(
+    fixedChordFrom === undefined ? chordFraction(x) : localChordFraction(x, z), z);
   const geometry = (side: 1 | -1) => {
     const pos: number[] = [], index: number[] = [];
-    const nx = 64, nz = 22;
+    const nx = fixedChordFrom === undefined ? 64 : 96, nz = 22;
     for (let i = 0; i <= nx; i++) {
-      const v = i / nx;
+      // Start on the fixed skin, with zero rise at the moving slat boundary.
+      const v = THREE.MathUtils.lerp(fixedChordFrom ?? 0, 1, i / nx);
       const inner = sideZ - .25;
       // Seat the lap inside the actual local sidewall. In the outer row the
       // clean wing takes over where the two surfaces become tangent.
       const inboardWing = surfacePoint(wing, inner / wingWidth, v, true);
       const innerY = inboardWing.y + rise(inboardWing.x, Math.abs(inboardWing.z));
-      const start = Math.min(inner, bodyWidthAt(inboardWing.x, innerY) - .025);
+      let start = Math.min(inner, bodyWidthAt(inboardWing.x, innerY) - .025);
+      // Extend the edge past the blend by more than the dihedral offset so the
+      // entire seam lies inside the wing skin at the end of the quadratic taper.
+      const end = outerEdge(v) + (fixedChordFrom === undefined ? .025 : .07);
+      // With the overwing hatches open the inner lip must remain between
+      // the liner and the skin. Account for the span offset of the dihedral.
+      if (flushLap) for (let k = 0; k < 4; k++) {
+        const p = surfacePoint(wing, start / wingWidth, v, true);
+        const y = p.y + rise(p.x, Math.abs(p.z)) - .004;
+        start = Math.min(end - .009, start + bodyWidthAt(p.x, y) - .018 - Math.abs(p.z));
+      }
       for (let j = 0; j <= nz; j++) {
-        const z = THREE.MathUtils.lerp(start, outerEdge(v) + .025, j / nz);
+        const z = THREE.MathUtils.lerp(start, end, j / nz);
         const u = z / wingWidth;
         const base = surfacePoint(wing, u, v, true);
         // Bury the last millimetres of the lap in the clean upper skin. The

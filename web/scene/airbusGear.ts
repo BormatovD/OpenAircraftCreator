@@ -114,7 +114,8 @@ function smoothBayShoulders(side: Side, x: number, forwardReach: number, reach: 
 
 /** Airbus AC §2-9-0 figures 010 and 014. Model the twin-wheel installation
  * fitted to the six catalogue aircraft. Door outline dimensions are illustrative. */
-export function airbusMainDoors(g: Gear, side: Side, pivot: THREE.Vector3, lower: Surface, groundY: number, skin: WingWellSkin) {
+export function airbusMainDoors(g: Gear, side: Side, pivot: THREE.Vector3, lower: Surface, groundY: number, skin: WingWellSkin,
+  length = pivot.y - groundY - g.mainR) {
   const x = pivot.x;
   const reach = g.mainR + .21;
   // The folding side-stay sweeps ahead of the strut centreline. Include its
@@ -122,7 +123,6 @@ export function airbusMainDoors(g: Gear, side: Side, pivot: THREE.Vector3, lower
   const legForward = .98, forwardReach = Math.max(reach, legForward + .06);
   const angle = side * THREE.MathUtils.degToRad(g.retractDeg);
   const sin = Math.sin(Math.abs(angle)), cos = Math.cos(angle);
-  const length = pivot.y - groundY - g.mainR;
   const axleZ = g.mainZ - length * sin;
   const tyreOuterFace = g.mainWheelGap + g.mainTireW / 2;
   const tyreFaceZ = axleZ + tyreOuterFace * cos;
@@ -223,7 +223,8 @@ export function airbusMainDoors(g: Gear, side: Side, pivot: THREE.Vector3, lower
   // Its roof follows the real body/wing upper envelope, including the higher
   // central pocket where the two canted tyres finish their inward stroke.
   const roof: Surface = (x, z) => skin.roof(x, Math.abs(z));
-  const wheelWell = mainWellLiner(side, x - forwardReach - .02, x + reach + .02, outerHinge + .02, roof, lower, 16, 48, true);
+  const wheelWell = mainWellLiner(side, x - forwardReach - .02, x + reach + .02, outerHinge + .02, roof, lower, 16, 48, true,
+    0, undefined, skin.linerLimit);
   const closedSkin: Surface = (station, z) => {
     if (z < fixedStart) return bodySkin(station, z);
     const a = fixedEnd - seam, b = fixedEnd + seam;
@@ -269,24 +270,25 @@ export function airbusMainDoors(g: Gear, side: Side, pivot: THREE.Vector3, lower
   return [main, fixed, hinged, wheelWell, sill];
 }
 
-export function airbusNoseDoors(g: Gear, pivot: THREE.Vector3, lower: Surface) {
+export function airbusNoseDoors(g: Gear, pivot: THREE.Vector3, lower: Surface, neo = false) {
   const width = (g.noseWheelGap ?? .25) + (g.noseTireW ?? .224) / 2 + .13;
   // The central leg door fills the strip between the two aft panels only.
-  const central = .142;
-  const split = pivot.x - .72, aft = pivot.x + .22;
-  const front = pivot.x - (g.noseLegM + g.noseR + .13) - g.noseR - .13;
+  const central = neo ? .169 : .142;
+  const joint = neo ? .002 : seam;
+  const split = pivot.x - (neo ? .77 : .72), aft = pivot.x + (neo ? .354 : .22);
+  const front = neo ? pivot.x-2.484 : pivot.x - (g.noseLegM + g.noseR + .13) - g.noseR - .13;
   const panels = ([-1, 1] as const).flatMap(side => [
-    panel("nose-forward-door", "a320", side, front, split - seam, width, seam,
-      lower, "sequence", 93),
-    panel("nose-aft-door", "a320", side, split + seam, aft, width, central + seam,
-      lower, "nose-link-aft", 86),
+    panel("nose-forward-door", "a320", side, front, split - joint, width, joint,
+      lower, "sequence", 93, neo ? [24,14,true] : undefined),
+    panel("nose-aft-door", "a320", side, split + joint, aft, width, central + joint,
+      lower, "nose-link-aft", 86, neo ? [16,10,true] : undefined),
   ]);
-  const fixed = panelShell("nose-leg-door", 1, split + seam, aft, -central + seam, central - seam,
-    (x, z) => lower(x, Math.abs(z)));
+  const fixed = panelShell("nose-leg-door", 1, split + joint, aft, -central + joint, central - joint,
+    (x, z) => lower(x, Math.abs(z)), neo ? [16,10,true] : undefined);
   const angle = -THREE.MathUtils.degToRad(92);
   fixed.translate(-pivot.x, -pivot.y, -pivot.z).rotateZ(-angle);
   Object.assign(fixed.userData, { basePos: pivot, side: 0, gearProfile: "a320", retract: { axis: "z", angle } });
   const well = wellLiner("nose-wheel-well", front - .025, aft + .025, width + .02,
-    () => pivot.y + g.noseR + .70, lower, 0);
+    () => pivot.y + g.noseR + .70, neo ? (x,z) => lower(x,z)-.022 : lower, 0);
   return [...panels, fixed, well];
 }

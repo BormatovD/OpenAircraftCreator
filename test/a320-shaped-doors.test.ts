@@ -141,8 +141,11 @@ for (const id of ["a319ceo", "a319neo", "a320ceo", "a320neo", "a321ceo", "a321ne
     for (const side of [-1, 1]) {
       const doors = main.filter(m => m.geometry.name.endsWith("-door") && m.userData.side === side).map(triangleData);
       const mechanism = main.filter(m => m.userData.side === side && !m.geometry.name.endsWith("-door") &&
-        (m.geometry.userData.gearBrace || m.geometry.userData.retract)).map(triangleData);
-      assert.equal(mechanism.filter(m => m.mesh.geometry.userData.gearBrace).length, 2);
+        !m.geometry.userData.mainPanel && !m.geometry.name.startsWith("main-door-") &&
+        (m.geometry.userData.gearBrace || m.geometry.userData.retract || m.geometry.userData.mainLink)).map(triangleData);
+      const stays = mechanism.filter(m => m.mesh.geometry.userData.gearBrace ||
+        (m.mesh.geometry.userData.mainLink && ["upper-stay","lower-stay"].includes(m.mesh.geometry.name)));
+      assert.equal(stays.length, 2);
       for (let step = 0; step <= 100; step++) {
         for (const data of [...doors, ...mechanism]) pose(data.mesh, step / 100);
         for (let i = 0; i < doors.length; i++) for (const other of [...mechanism, ...doors.slice(i + 1)]) {

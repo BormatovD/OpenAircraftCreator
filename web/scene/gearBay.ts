@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { applyMainMotion } from "./a320MainMotion.ts";
+import { applyNoseMotion } from "./a320NoseMotion.ts";
 import { panel, panelShell, type Surface, type DoorDrive, type DoorMotion, type WingWellSkin } from "./gearDoors.ts";
 import { mainWellLiner, wellLiner } from "./gearOpenings.ts";
 import { airbusMainDoors, airbusNoseDoors } from "./airbusGear.ts";
@@ -51,7 +53,11 @@ const tiltQ = new THREE.Quaternion(), delta = new THREE.Vector3();
 /** Called after restoring the assembly position and the basic retraction quaternion. */
 export function applyGearBayPose(mesh: THREE.Mesh, up: number, unloaded: number): void {
   const { gearDoor, gearBogie, gearProfile } = mesh.geometry.userData;
-  if (mesh.geometry.userData.inner737) {
+  if (mesh.geometry.userData.mainRig) {
+    applyMainMotion(mesh,gearLegTravel(gearProfile,up),up,unloaded,doorFraction("sequence",gearProfile,up));
+  } else if (mesh.geometry.userData.noseLink || mesh.geometry.userData.noseSlide) {
+    applyNoseMotion(mesh,gearLegTravel(gearProfile,up),up,unloaded);
+  } else if (mesh.geometry.userData.inner737) {
     applyBoeing737GearPose(mesh, gearLegTravel(gearProfile, up));
   } else if (gearDoor) {
     const d = gearDoor as DoorMotion;

@@ -70,9 +70,16 @@ def fuselage(prefix):
     # …и сглаживаем хвостовой конус полиномом: ступеньки от пересечения с линиями стабилизатора дают «рёбра» на обшивке.
     tt = xs >= 27
     cf = np.polyfit(xs[tt], half[tt], 3)
-    half[tt] = np.polyval(cf, xs[tt])
-    blend = (xs >= 26) & (xs < 27)
-    half[blend] = half[blend]
+    # Сопрягаем цилиндр и полином по значению и касательной. В начале
+    # аппроксимации (27 м) полином ещё шире цилиндра из-за линий оперения.
+    start, end = 26., 29.
+    radius = np.interp(start, xs, half)
+    target = np.polyval(cf, end)
+    slope = np.polyval(np.polyder(cf), end)
+    blend = (xs >= start) & (xs < end)
+    t = (xs[blend] - start) / (end - start)
+    half[blend] = radius + (target - radius) * t**2 * (3 - 2*t) + slope * (end - start) * t**2 * (t - 1)
+    half[xs >= end] = np.polyval(cf, xs[xs >= end])
     # Нос (до 5 м) — точнее: шаг 0,05 м по самому силуэту (заливке), без медианного сглаживания.
     sil_s = np.array([q for pl in V[f"{prefix}_side"]["silhouette"] for q in dense(pl, 0.01)])
     sil_t = np.array([q for pl in V[f"{prefix}_top"]["silhouette"] for q in dense(pl, 0.01)])
@@ -90,6 +97,10 @@ def fuselage(prefix):
         a[:] = np.interp(xn, xn[ok], a[ok])
     tilt_n = k * (xn - 16)
     tn, bn = tn - tilt_n, bn - tilt_n
+    # В силуэт заливки попадают открытые створки передней стойки.
+    # Возвращаем очищенный выше низ цилиндра в зоне ниши перед стыком на 5 м.
+    bay = xn >= 4.25
+    bn[bay] = np.interp(xn[bay], xs, bot)
     far = xs >= 5.0
     return {"x": np.concatenate([xn, xs[far]]).round(3).tolist(),
             "top": np.round(np.concatenate([tn, top[far]]), 3).tolist(),
@@ -121,9 +132,15 @@ def fuselage_features(prefix, tilt):
             kind = "exit"
         else:
             continue
+        # У передней двери чертёж заходит на первый сегмент при замыкании.
+        if kind in ("door", "exit"):
+            if math.dist(pl[1], pl[-1]) < 0.001:
+                pl = pl[1:]
+            if math.dist(pl[0], pl[-1]) < 0.001:
+                pl = pl[:-1]
         feats.append({"kind": kind, "x0": round(float(x0), 3), "x1": round(float(x1), 3),
                       "y0": round(float(y0 - tilt * ((x0 + x1) / 2 - 16)), 3), "y1": round(float(y1 - tilt * ((x0 + x1) / 2 - 16)), 3),
-                      "poly": [[round(a, 3), round(b - tilt * (a - 16), 3)] for a, b in pl] if kind == "cockpit" else None})
+                      "poly": [[round(a, 3), round(b - tilt * (a - 16), 3)] for a, b in pl] if kind in ("cockpit", "door", "exit") else None})
     # Внутри дверей и выходов есть свои окна — оставляем, они реальные.
     return sorted(feats, key=lambda f: f["x0"])
 

@@ -10,6 +10,8 @@ import { compactDetails, type DetailTone } from "./systemDetails.ts";
 import { cabinArmrest, cabinBankFrame, cabinSeatTemplate } from "./cabinSeats.ts";
 import { cabinGalley } from "./cabinGalley.ts";
 import { cabinLavatory } from "./cabinLavatory.ts";
+import { CabinPrint } from "./neoCabinPrint.ts";
+import { buildA320CabinLiner } from "./a320CabinLiner.ts";
 
 export interface PassengerCabinModule {
   role: "lavatory" | "galley" | "wardrobe";
@@ -177,7 +179,9 @@ export function buildPassengerCabin(def: AircraftDefinition, spec: PassengerCabi
     g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
     push(g, role, tone, side);
   };
-  const economySeat = cabinSeatTemplate(false), widerSeat = cabinSeatTemplate(true);
+  const a320neo = def.id === "a320neo";
+  const print = a320neo ? new CabinPrint() : undefined;
+  const economySeat = cabinSeatTemplate(false, a320neo), widerSeat = cabinSeatTemplate(true, a320neo);
   const armrest = cabinArmrest();
   for (const row of layout.rows) for (const side of [-1, 1] as const) {
     const count = side === -1 ? row.leftSeats : row.rightSeats;
@@ -189,6 +193,7 @@ export function buildPassengerCabin(def: AircraftDefinition, spec: PassengerCabi
     const seat = row.class === "economy" ? economySeat : widerSeat;
     for (let k = 0; k < count; k++) {
       const center = side * (inner + (k + .5) * width);
+      print?.seat(row.x0, floor, center, width, row.class === "economy" ? 0 : .038);
       for (const { geometry, tone } of seat) {
         push(geometry.clone().scale(1, 1, width).translate(row.x0, floor, center), "seats", tone, side);
       }
@@ -217,7 +222,10 @@ export function buildPassengerCabin(def: AircraftDefinition, spec: PassengerCabi
     box("aisle", "detailDark", x, end, floor + .001, floor + .006, -spec.aisleWidthM / 2, spec.aisleWidthM / 2);
   }
 
-  if (spec.overheadBin && layout.rows.length) {
+  if (print) {
+    buildA320CabinLiner(def, spec, layout, push, print);
+    push(print.geometry(), "cabinPrint", "detailPanel");
+  } else if (spec.overheadBin && layout.rows.length) {
     const bin = spec.overheadBin;
     const begin = layout.rows[0].x0, end = layout.rows.at(-1)!.x1;
     const blocked = unionIntervals([...layout.doorZones, ...spec.modules.map(m => ({ x0: m.x0, x1: m.x1 }))]);
@@ -269,7 +277,7 @@ export function buildPassengerCabin(def: AircraftDefinition, spec: PassengerCabi
   }
   const furnishings: THREE.BufferGeometry[] = [], operatorItems: THREE.BufferGeometry[] = [];
   for (const [role, geometries] of roleGroups) {
-    const compacted = compactDetails(geometries, role === "seats" || role === "galley" || role === "lavatory");
+    const compacted = compactDetails(geometries, a320neo || role === "seats" || role === "galley" || role === "lavatory");
     for (const [index, g] of compacted.entries()) {
       g.userData.cabinRole = role;
       g.userData.cabinLayoutId = layout.id;

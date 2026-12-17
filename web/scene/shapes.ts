@@ -2,6 +2,7 @@
 // Система координат: x — вдоль фюзеляжа назад от носа, y — вверх, z — по размаху вправо. Метры.
 
 import * as THREE from "three";
+import { leap1aFan } from "./leapFan.ts";
 import { B737_800_NACELLE } from "../../src/aircraft/b737ng.ts";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { buildCockpitFairing, insideCockpitFairing } from "./cockpitFairing.ts";
@@ -103,7 +104,7 @@ export function fuselagePlugs(lengthM = S().baseLengthM) {
 
 // Сечение: радиус по углу (0° — правый борт, 90° — верх). У A320 — верхняя половина по 2-5-0, нижняя зеркальна;
 // у 737 — полный оборот (нижний «пузырь» уже верхнего).
-function sectionUnit(a: number): [number, number] {
+export function sectionUnit(a: number): [number, number] {
   const { section, halfW, halfH } = S();
   let d = ((a * 180) / Math.PI) % 360;
   if (d < 0) d += 360;
@@ -140,20 +141,27 @@ function sectionAngleForHeight(s: number): number {
   return result;
 }
 
+function fairedSectionAngle(x: number, y: number, { cy, hh }: { cy: number; hh: number },
+  offset: ReturnType<typeof buildCockpitFairing>): number {
+  let lo = -Math.PI / 2, hi = Math.PI / 2;
+  for (let i = 0; i < 30; i++) {
+    const mid = (lo + hi) / 2;
+    const height = cy + hh * sectionUnit(mid)[1] + offset(x, mid)[0];
+    if (height < y) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
+
 /** Полуширина сечения на высоте y. */
 export function fuselageHalfWidthAt(f: FuselageShape, x: number, y: number): number {
   const panels = cockpitHullFacets(f);
-  const { hw, hh, cy } = clippedFuselageSection(f, x);
+  const section = clippedFuselageSection(f, x);
+  const { hw, hh, cy } = section;
   if (panels.length && insideCockpitFairing(x)) {
     const offset = cockpitFairing(f, panels);
-    let lo = -Math.PI / 2, hi = Math.PI / 2;
-    for (let i = 0; i < 30; i++) {
-      const mid = (lo + hi) / 2;
-      const height = cy + hh * sectionUnit(mid)[1] + offset(x, mid)[0];
-      if (height < y) lo = mid;
-      else hi = mid;
-    }
-    const a = (lo + hi) / 2, [cx, sy] = sectionUnit(a);
+    const a = fairedSectionAngle(x, y, section, offset);
+    const [cx, sy] = sectionUnit(a);
     return Math.max(0, cockpitSurfaceWidth(panels, x, cy + hh * sy, hw * cx) + offset(x, a)[1]);
   }
   const s = Math.max(-1, Math.min(1, (y - cy) / hh));
@@ -311,9 +319,17 @@ export function fuselageGeometry(f: FuselageShape, segR = S().cockpit.planarGlaz
 
 /** Угол развёртки на высоте y. Без станции x используется цилиндрическая часть. */
 export function sectionV(f: FuselageShape, y: number, side: 1 | -1, x?: number): number {
-  const { cy, hh } = x === undefined ? { cy: 0, hh: f.heightM / 2 }
-    : fuselageSection(f, Math.max(.0005, Math.min(f.lengthM - .02, x)));
-  const a = sectionAngleForHeight(Math.max(-1, Math.min(1, (y - cy) / hh)));
+  const station = x === undefined ? undefined : Math.max(.0005, Math.min(f.lengthM - .02, x));
+  const panels = station !== undefined && S().id === "a320" && insideCockpitFairing(station)
+    ? cockpitHullFacets(f) : [];
+  let a: number;
+  if (station !== undefined && panels.length) {
+    // The local fairing displaces each angle independently.
+    a = fairedSectionAngle(station, y, clippedFuselageSection(f, station), cockpitFairing(f, panels));
+  } else {
+    const { cy, hh } = station === undefined ? { cy: 0, hh: f.heightM / 2 } : fuselageSection(f, station);
+    a = sectionAngleForHeight(Math.max(-1, Math.min(1, (y - cy) / hh)));
+  }
   const ang = side === 1 ? a : Math.PI - a;
   return (((ang / (Math.PI * 2)) % 1) + 1) % 1;
 }
@@ -774,40 +790,44 @@ export function engineCutaway(e: EngineSpec, mount?: ExhaustMount): EnginePiece[
   const v = (x: number, y = 0) => new THREE.Vector3(x, y, 0);
   const out: EnginePiece[] = [];
 
-  // Кок вентилятора.
-  const spinner = new THREE.LatheGeometry(
-    [0, 0.25, 0.5, 0.75, 1].map((t) => new THREE.Vector2(hub * Math.sqrt(t), 0.1 * L * t)),
-    32,
-  );
-  out.push({ geometry: axisX(spinner), tone: e.fanStyle ? "fanSpinner" : "lp", spin: "lp", offset: v(-1.6) });
-
-  // Лопатки вентилятора: широкая хорда, закрутка ~35°.
-  const blades: THREE.BufferGeometry[] = [];
-  const chord = 0.09 * L;
-  let blade: THREE.BufferGeometry;
-  if (e.fanStyle) {
-    blade = fanBladeGeometry(e, hub);
-    if (e.fanStyle === "pw2037" || e.fanStyle === "cfm3b2" || e.fanStyle === "cfm5b") {
-      const y = (hub + 0.97 * R) / 2;
-      const shroud = new THREE.BoxGeometry(0.048 * R, 0.019 * R, 2 * y * Math.tan(Math.PI / e.fanBlades));
-      shroud.deleteAttribute("uv");
-      shroud.translate(0.14 * L, y, 0);
-      blade = mergeGeometries([blade, shroud])!;
-    }
+  if (e.fanStyle === "leap1a") {
+    out.push(...leap1aFan(R, L, e.fanBlades));
   } else {
-    blade = new THREE.BoxGeometry(chord, 0.97 * R - hub, Math.max(0.012, 0.6 / e.fanBlades));
-    blade.translate(0, hub + (0.97 * R - hub) / 2, 0);
-    blade.rotateY((-35 * Math.PI) / 180);
-    blade.translate(0.1 * L + chord / 2, 0, 0);
+    // Кок вентилятора.
+    const spinner = new THREE.LatheGeometry(
+      [0, 0.25, 0.5, 0.75, 1].map((t) => new THREE.Vector2(hub * Math.sqrt(t), 0.1 * L * t)),
+      32,
+    );
+    out.push({ geometry: axisX(spinner), tone: e.fanStyle ? "fanSpinner" : "lp", spin: "lp", offset: v(-1.6) });
+
+    // Лопатки вентилятора: широкая хорда, закрутка ~35°.
+    const blades: THREE.BufferGeometry[] = [];
+    const chord = 0.09 * L;
+    let blade: THREE.BufferGeometry;
+    if (e.fanStyle) {
+      blade = fanBladeGeometry(e, hub);
+      if (e.fanStyle === "pw2037" || e.fanStyle === "cfm3b2" || e.fanStyle === "cfm5b") {
+        const y = (hub + 0.97 * R) / 2;
+        const shroud = new THREE.BoxGeometry(0.048 * R, 0.019 * R, 2 * y * Math.tan(Math.PI / e.fanBlades));
+        shroud.deleteAttribute("uv");
+        shroud.translate(0.14 * L, y, 0);
+        blade = mergeGeometries([blade, shroud])!;
+      }
+    } else {
+      blade = new THREE.BoxGeometry(chord, 0.97 * R - hub, Math.max(0.012, 0.6 / e.fanBlades));
+      blade.translate(0, hub + (0.97 * R - hub) / 2, 0);
+      blade.rotateY((-35 * Math.PI) / 180);
+      blade.translate(0.1 * L + chord / 2, 0, 0);
+    }
+    for (let i = 0; i < e.fanBlades; i++) {
+      const b = blade.toNonIndexed();
+      b.rotateX((i / e.fanBlades) * Math.PI * 2);
+      blades.push(b);
+    }
+    const hubDisc = stageDisc(0.09 * L, hub, 0.07 * L).toNonIndexed();
+    if (e.fanStyle) hubDisc.deleteAttribute("uv");
+    out.push({ geometry: mergeGeometries([...blades, hubDisc])!, tone: e.fanStyle ? "fanBlade" : "lp", spin: "lp", offset: v(-1.2) });
   }
-  for (let i = 0; i < e.fanBlades; i++) {
-    const b = blade.toNonIndexed();
-    b.rotateX((i / e.fanBlades) * Math.PI * 2);
-    blades.push(b);
-  }
-  const hubDisc = stageDisc(0.09 * L, hub, 0.07 * L).toNonIndexed();
-  if (e.fanStyle) hubDisc.deleteAttribute("uv");
-  out.push({ geometry: mergeGeometries([...blades, hubDisc])!, tone: e.fanStyle ? "fanBlade" : "lp", spin: "lp", offset: v(-1.2) });
 
   const detailed = !!e.fanStyle || e.spools === 3;
   const shaftRadius = { lp: rc * 0.07, ip: rc * 0.11, hp: rc * 0.15 };
