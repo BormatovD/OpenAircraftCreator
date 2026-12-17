@@ -2,6 +2,8 @@
 // Система координат: x — вдоль фюзеляжа назад от носа, y — вверх, z — по размаху вправо. Метры.
 
 import * as THREE from "three";
+import { ps90Stages } from "./ps90Stages.ts";
+import { ps90Bleed } from "./ps90Bleed.ts";
 import { ps90Fan } from "./ps90Fan.ts";
 import { leap1aFan } from "./leapFan.ts";
 import { B737_800_NACELLE } from "../../src/aircraft/b737ng.ts";
@@ -837,7 +839,9 @@ export function engineCutaway(e: EngineSpec, mount?: ExhaustMount): EnginePiece[
 
   const detailed = !!e.fanStyle || e.spools === 3;
   const shaftRadius = { lp: rc * 0.07, ip: rc * 0.11, hp: rc * 0.15 };
-  if (detailed) {
+  if (e.fanStyle === "ps90a") {
+    out.push(...ps90Stages(e, rc, "lpc"), ...ps90Stages(e, rc, "hpc"), ...ps90Bleed(L, rc));
+  } else if (detailed) {
     const middle = e.spools === 3;
     const split = (middle ? 0.36 : 0.30) * L;
     out.push(...compressorRows(middle ? e.ipcStages : e.boosterStages, middle ? "ip" : "lp",
@@ -858,7 +862,9 @@ export function engineCutaway(e: EngineSpec, mount?: ExhaustMount): EnginePiece[
     comb.translate(0.56 * L, 0, 0);
     out.push({ geometry: comb, tone: "hot", spin: null, offset: v(0.25) });
   }
-  if (e.turbineBlading || fleet) {
+  if (e.fanStyle === "ps90a") {
+    out.push(...ps90Stages(e, rc, "hpt"), ...ps90Stages(e, rc, "lpt"));
+  } else if (e.turbineBlading || fleet) {
     out.push(...turbineRows(e, "hp", e.hptStages, 0.60 * L, (e.spools === 3 ? 0.647 : 0.675) * L,
       rc * 0.62, rc * 0.69, shaftRadius.hp, v(0.6)));
     if (e.spools === 3) out.push(...turbineRows(e, "ip", e.iptStages, 0.650 * L, 0.687 * L,

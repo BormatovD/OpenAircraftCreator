@@ -43,13 +43,14 @@ export function inspectFleet(model:AircraftModel,renderer:THREE.WebGLRenderer,sc
     <a href="?model=${model.aircraftId}&view=pilot">Кабина</a>
     <a href="?model=${model.aircraftId}">Редактор ↗</a></header>
     <nav aria-label="Агрегаты"></nav>
-    <footer><select aria-label="Узел"></select><button>Ракурс ↺</button>
+    <footer><select aria-label="Узел"></select><button>Ракурс ↺</button><button data-rotor hidden aria-pressed="false">Только ротор</button>
     <label><span></span><input aria-label="Ход механизма" type="range"><output></output></label></footer>`;
   for(const item of document.body.children)if(item instanceof HTMLElement)item.inert=true;
   document.body.append(el);
   el.append(renderer.domElement);
   const aircraft=el.querySelector("select")!, detail=el.querySelector("footer select") as HTMLSelectElement;
   const slider=el.querySelector("input")!, label=el.querySelector("label")!;
+  const rotor=el.querySelector<HTMLButtonElement>("[data-rotor]")!;
   const doors=fleetDoors(model);
   const apron=reviewLighting(model,scene,renderer,camera,controls,sun);
   const fill=new THREE.DirectionalLight(0xfffaf0,1.1);
@@ -64,6 +65,11 @@ export function inspectFleet(model:AircraftModel,renderer:THREE.WebGLRenderer,sc
   for(const p of model.parts.values())p.group.traverse(o=>original.set(o,o.visible));
   const has=(key:string)=>[...original.keys()].some(o=>o instanceof THREE.Mesh && o.geometry.userData[key]);
   const ps90=has("ps90Fan");
+  const stageView=()=>ps90 && view==="engine" && ["lpc","hpc","hpt","lpt"].includes(detail.value);
+  rotor.onclick=()=>{
+    rotor.setAttribute("aria-pressed", String(rotor.getAttribute("aria-pressed")!=="true"));
+    apply(); draw();
+  };
   const reverse=has("reverserOrigin"), inlet=has("apuDoor"), access=has("apuHatch");
   const mounts=Array.from(original.keys()).some(o=>o instanceof THREE.Mesh && isSuspensionHardware(o.geometry.userData.installationRole));
   const spoilers=[...original.keys()].some(o=>o.userData.hinge?.kind==="spoiler");
@@ -133,6 +139,8 @@ export function inspectFleet(model:AircraftModel,renderer:THREE.WebGLRenderer,sc
         if(view==="apu" && (data.apuDoor||data.apuHatch||data.apuLink))
           applyApuMotion(m,t,access?t:0);
         if(view==="engine" && data.reverserOrigin)applyReverserMotion(m,t,data.reverserOrigin);
+        if(stageView() && (data.ps90Stage!==detail.value ||
+            (rotor.getAttribute("aria-pressed")==="true" && !data.spin)))m.visible=false;
         if(view==="engine" && ["core","fan","chamber"].includes(detail.value)){
           if(p.id==="nacelles")m.visible=false;
           if(detail.value==="fan" && !data.ps90Fan)m.visible=false;
@@ -206,6 +214,7 @@ export function inspectFleet(model:AircraftModel,renderer:THREE.WebGLRenderer,sc
         else if(detail.value==="intake")dir.set(-1,.03,.085);
         else if(detail.value==="mount")dir.set(-.54,.46,1);
         else if(detail.value==="fan")dir.set(-1,.055,.29);
+        else if(stageView())dir.set(detail.value==="hpc"?-.32:-.54,.12,1);
         else if(detail.value==="chamber")dir.set(-.52,.17,1);
         else if(detail.value==="core" && ps90)dir.set(-.38,-.16,1);
         else dir.set(-1.3,.21,1);
@@ -250,7 +259,12 @@ export function inspectFleet(model:AircraftModel,renderer:THREE.WebGLRenderer,sc
       add("installed","Пилон и крыло");add("pod","С гондолой");
       if(mounts)add("mount","Подвеска двигателя");
       add("core","Без гондолы");
-      if(ps90){add("intake","Воздухозаборник");add("fan","Вентилятор");add("chamber","Камера сгорания");}
+      if(ps90){
+        add("intake","Воздухозаборник");add("fan","Вентилятор");
+        add("lpc","КНД · 2 подпорные ступени");add("hpc","КВД · 13 ступеней");
+        add("chamber","Камера сгорания");
+        add("hpt","ТВД · 2 ступени");add("lpt","ТНД · 4 ступени");
+      }
     }
     if(view==="apu"){add("unit",model.apu.name);add("installed","Впуск и выхлоп");}
     if(view==="wing" && spoilers){add("flaps","Закрылки и предкрылки");add("track","Каретка закрылка");add("spoilers","Спойлеры");add("linkage","Привод спойлера");}
@@ -258,6 +272,8 @@ export function inspectFleet(model:AircraftModel,renderer:THREE.WebGLRenderer,sc
     const requested=params.get("detail");
     if(fromUrl && requested && [...detail.options].some(o=>o.value===requested))detail.value=requested;
     detail.hidden=!detail.length;
+    rotor.hidden=!stageView();
+    rotor.setAttribute("aria-pressed","false");
     slider.value=fromUrl?params.get("extension")??"50":"50";
     label.querySelector("span")!.textContent=view==="engine"?"Реверс":view==="apu"?"Створки":view==="wing"?"Выпуск":"Ход";
     label.hidden=view==="systems"||view==="exterior"||(view==="engine"&&(!reverse||!["installed","pod"].includes(detail.value)))||(view==="apu"&&(detail.value==="unit"||(!inlet&&!access)));

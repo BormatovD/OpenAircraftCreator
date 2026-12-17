@@ -15,6 +15,8 @@ export function ps90aStructures(length: number, coreRadius: number,
   const parts: EnginePiece[] = [];
   const add = (geometry: THREE.BufferGeometry, tone: EnginePiece["tone"], label: string, count?: number) => {
     geometry.name = label;
+    if (label === "PS-90A-compressor-case" || label.startsWith("PS-90A-compressor-joint"))
+      geometry.userData.ps90Stage = "hpc";
     if (count !== undefined) geometry.userData.componentCount = count;
     parts.push({ geometry, tone, label, spin: null, offset: new THREE.Vector3(.12, 0, 0) });
   };
