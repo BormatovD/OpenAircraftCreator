@@ -221,7 +221,7 @@ function isTailControl(key: string | null): key is TailControl {
 type InspectionMechanism = keyof typeof inspectionTravel;
 const airbusFamily=(id?:string)=>!!id && /^a3(19|20|21)(neo|ceo)$/.test(id);
 const neoDeck=(id?:string)=>airbusFamily(id) && !!id?.endsWith("neo");
-const hasGroundSpoilers = (id: string | null) => id === "wing.highLift" && airbusFamily(state.aircraftId);
+const hasGroundSpoilers = (id: string | null) => id === "wing.highLift";
 const inspectingSpoilers = (id: string | null = state.selected) => state.drawerTab === SPOILERS_TAB && hasGroundSpoilers(id);
 function mechanismFor(id: string | null) {
   if (id==="htail") return "elevator";
@@ -1076,11 +1076,11 @@ function pose(phase: { gear: number; flaps: number } = env.current, groundDrop =
       if (r) {
         if (profile) o.rotation.set(0, 0, 0);
         o.rotation[r.axis] = r.angle * legTravel;
-        if (r.axis === "z") o.visible = !!o.geometry.userData.bayOpening || !!o.geometry.userData.noseFinish || inspecting === "gear" || gearUp < 0.97;
+        if (r.axis === "z") o.visible = !!o.geometry.userData.bayOpening || (profile==="a320" && !!o.geometry.userData.noseFinish) || inspecting === "gear" || gearUp < 0.97;
       }
       if (o.geometry.userData.gearBrace) {
         applyGearBracePose(o, legTravel);
-        if (inspecting === "gear" || o.geometry.userData.noseFinish) o.visible = true;
+        if (inspecting === "gear" || (profile==="a320" && o.geometry.userData.noseFinish)) o.visible = true;
       }
       if (profile) applyGearBayPose(o, gearUp, unloaded);
     }
@@ -2202,7 +2202,7 @@ function renderLevers(): void {
     }
     if (mechanism === "spoilers") {
       $("travel-label").textContent = "Выпуск спойлеров";
-      $("travel-hint").textContent = "Крыло в посадочной конфигурации. Полный выпуск панелей — 50°.";
+      $("travel-hint").textContent = airbusFamily(state.aircraftId) ? "Крыло в посадочной конфигурации. Полный выпуск панелей — 50°." : "Показан выпуск на пробеге. Углы и положение секций приближённые.";
       return;
     }
     $("travel-label").textContent = mechanism === "gear" ? "Выпуск шасси" : "Выпуск механизации крыла";

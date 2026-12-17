@@ -1,4 +1,4 @@
-import { axle, batch, inletActuator, type ApuTone } from "./apuInstallationHardware.ts";
+import { axle, batch, inletActuator, sealRing, type ApuFinish, type ApuTone } from "./apuInstallationHardware.ts";
 import { BOEING_APU_CORE, boeingApuHardware } from "./boeingApuHardware.ts";
 import * as THREE from "three";
 import type { AircraftDefinition } from "../../src/definition.ts";
@@ -118,7 +118,7 @@ function insideHull(g: THREE.BufferGeometry, f: FuselageShape, clearance = .035)
 
 /** Open annular exhaust, with every station following the tail rise/taper. */
 function exhaustDuct(f: FuselageShape, start: number, end: number, radius: number, yOffset: number, endOffset = 0, endRadius = radius) {
-  const pos: number[] = [], idx: number[] = [], rings = 28, sides = 40;
+  const pos: number[] = [], idx: number[] = [], uv: number[] = [], rings = 28, sides = 40;
   for (let wall = 0; wall < 2; wall++) for (let i = 0; i <= rings; i++) {
     const x = THREE.MathUtils.lerp(start, end, i / rings), s = fuselageSection(f, x);
     const r = Math.min(THREE.MathUtils.lerp(radius, endRadius, i / rings), s.hw * .72, (s.hh - Math.abs(endOffset)) * .64) - wall * .014;
@@ -126,6 +126,7 @@ function exhaustDuct(f: FuselageShape, start: number, end: number, radius: numbe
     for (let j = 0; j <= sides; j++) {
       const a = j / sides * Math.PI * 2;
       pos.push(x, cy + r * Math.sin(a), r * Math.cos(a));
+      uv.push(j/sides,1.95+.82*i/rings);
     }
   }
   const row = sides + 1, wallSize = (rings + 1) * row;
@@ -140,7 +141,9 @@ function exhaustDuct(f: FuselageShape, start: number, end: number, radius: numbe
     idx.push(a, b, a + 1, a + 1, b, b + 1);
   }
   const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
   return g;
 }
 
@@ -156,19 +159,23 @@ export function fleetApu(def: AircraftDefinition, f: FuselageShape = def.fuselag
   const sec = fuselageSection(f, bodyX), y = sec.cy - .03;
   const {length,radius}=BOEING_APU_CORE[variant.id];
   const internal: THREE.BufferGeometry[] = [], external: THREE.BufferGeometry[] = [];
-  const add = (g: THREE.BufferGeometry, suffix: string, role: string, tone: ApuTone = "detailSteel") => {
-    internal.push(piece(insideHull(g, f), `${tag}-${suffix}`, role, tone));
+  const add = (g: THREE.BufferGeometry, suffix: string, role: string, tone: ApuTone = "detailSteel", finish?: ApuFinish) => {
+    const part=piece(insideHull(g, f), `${tag}-${suffix}`, role, tone);
+    if(finish) part.userData.apuFinish=finish;
+    internal.push(part);
   };
-  const gearboxX=boeingApuHardware(variant.id,max,bodyX,y,add);
+  const inletX=boeingApuHardware(variant.id,max,bodyX,y,add);
   const exitStart = bodyX + length * .5, exitEnd = L - .006;
   const tailSec = fuselageSection(f, L - .02), tailOffset = ng ? -tailSec.hh * .28 : 0;
   const outletR = Math.min(b757 ? .27 : classic ? .19 : .23, tailSec.hw * .72, (tailSec.hh - Math.abs(tailOffset)) * .64);
   const initialOffset=y-fuselageSection(f,exitStart).cy;
   const tailDuct = exhaustDuct(f, exitStart, exitEnd, radius*.615, initialOffset, tailOffset, outletR);
-  add(tailDuct, "exhaust-duct", "exhaust-duct");
+  add(tailDuct, "exhaust-duct", "exhaust-duct","detailDark","hot");
   // End ring is visible at the existing open fuselage end, never a long protruding pipe.
   const lip = exhaustDuct(f, L - .07, L + .009, outletR, tailOffset, tailOffset, outletR);
-  external.push(piece(lip, `${tag}-exhaust-lip`, "exhaust-outlet"));
+  const lipPart=piece(lip, `${tag}-exhaust-lip`, "exhaust-outlet");
+  lipPart.userData.apuFinish="steel";
+  external.push(lipPart);
 
   const intakeX = L - (b757 ? 5.4 : max ? 6.12 : 6.15);
   const angle = (b757 ? 49 : max ? 14 : 8) * Math.PI / 180;
@@ -242,7 +249,14 @@ export function fleetApu(def: AircraftDefinition, f: FuselageShape = def.fuselag
     const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals(); return g;
   };
   const mouth = surface(intakeX + .16, angle, -.28), outward = surface(intakeX, angle, .1).sub(surface(intakeX, angle)).normalize();
-  const intakeCurve = new THREE.CatmullRomCurve3([mouth, surface(intakeX + .40, angle, -.44), new THREE.Vector3(gearboxX + .1, y - .1, .15)]);
+  // The final approach follows the installation axis before engaging the
+  // inlet collar. The visible bend no longer terminates inside the gearbox.
+  const inletY=y+.085,inletZ=radius*.64;
+  const intakeCurve = new THREE.CatmullRomCurve3([mouth,surface(intakeX+.40,angle,-.44),
+    new THREE.Vector3(inletX-.43,inletY+.045,inletZ+.065),
+    new THREE.Vector3(inletX-.18,inletY,inletZ),new THREE.Vector3(inletX,inletY,inletZ)]);
+  add(sealRing(inletX-.016,inletY,inletZ,.161,.011),"intake-adapter-collar","intake-adapter-collar","detailSteel","steel");
+  add(cylinder(inletX+.032,inletY,inletZ,.111,.163,.125,true),"intake-case-adapter","intake-case-adapter","detailSteel","alloy");
   const inletSegments = 24;
   const intakeDuct = new THREE.TubeGeometry(intakeCurve, 36, .16, inletSegments, false);
   add(intakeDuct, "intake-duct", "intake-duct", "detailDark");

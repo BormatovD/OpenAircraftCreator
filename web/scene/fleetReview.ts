@@ -21,11 +21,15 @@ export function fleetDoors(model:AircraftModel){
   return [...found.values()].map(d=>({...d,label:(d.cargo?"Грузовая ":d.exit?"Выход ":"Дверь ")+d.id}));
 }
 
+const systems={
+  hydraulics:"Гидростанция", avionics:"Стойка авионики", "electrical.generation":"Электрооборудование",
+  airConditioning:"Кондиционирование", "electrical.harness":"Кабельная сеть", fuel:"Топливная система"
+};
 const views={
   exterior:["Общий вид"], doors:["Двери"], engine:["Двигатель","engines","nacelles"],
   wing:["Механизация","wing.box","wing.highLift","wingtips"],
   nose:["Передняя стойка","gear.nose"], main:["Основная стойка","gear.main"],
-  tail:["Оперение","htail","vtail"], apu:["ВСУ","apu"],
+  tail:["Оперение","htail","vtail"], apu:["ВСУ","apu"], systems:["Системы",...Object.keys(systems)],
 };
 type View=keyof typeof views;
 export function inspectFleet(model:AircraftModel,renderer:THREE.WebGLRenderer,scene:THREE.Scene,
@@ -71,33 +75,46 @@ export function inspectFleet(model:AircraftModel,renderer:THREE.WebGLRenderer,sc
     apron.visible=(view==="doors"||view==="exterior") && camera.position.y>model.groundY;
     renderer.render(scene,camera);
   }
+  const driveView=()=>view==="tail" && detail.value.endsWith("drive");
+  const spoilerView=()=>view==="wing" && ["spoilers","linkage"].includes(detail.value);
+  const wheelView=()=> (view==="main"||view==="nose") && detail.value==="wheels";
+  const brakes=()=>view==="main" && detail.value==="brakes";
   function apply(t=slider.valueAsNumber/100){
     const gear=view==="main"||view==="nose";
-    const control=detail.value as TailControl;
+    const control=detail.value==="elevdrive"?"elevator":detail.value==="ruddrive"?"rudder":detail.value as TailControl;
     const tail=view==="tail"?{...neutralTail,[control]:tailDegrees(control,t)}:neutralTail;
     original.forEach((v,o)=>o.visible=v);
-    pose(gear?t:1,view==="wing" && detail.value!=="spoilers"?t:0,view==="wing"&&detail.value==="spoilers"?t:0);
+    pose(gear?t:1,view==="wing" && !spoilerView()?t:0,spoilerView()?t:0);
     for(const p of model.parts.values()){
       const isolated=views[view].length>1;
       if(isolated)p.group.visible=views[view].includes(p.id);
+      if(view==="systems")p.group.visible=p.id===detail.value;
       if(view==="engine" && detail.value==="installed" && views.wing.includes(p.id))p.group.visible=true;
       if(view==="doors" && hiddenDoorSystems.has(p.id))p.group.visible=false;
       for(const m of p.group.children){
         if(!(m instanceof THREE.Mesh))continue;
         const data=m.geometry.userData;
-        if(isolated && m.userData.side===-1 && view!=="tail")m.visible=false;
+        if(isolated && m.userData.side===-1 && view!=="tail" && view!=="systems")m.visible=false;
+        if(view==="wing" && detail.value==="track"){
+          m.visible=m.userData.side===1 && m.geometry.name.includes("flap-track-2-") && !data.trackFairing;
+        }
+        if(view==="wing" && detail.value==="linkage"){
+          m.visible=m.userData.side===1 && (data.spoilerNumber===2 || data.spoilerHardware===2);
+        }
         if(view==="apu" && detail.value==="unit"){
           const zone=data.apuZone;
           m.visible=data.apuLayer==="internal" && (zone ?
             ["case","compressors","core","gear","generator","accessory","line","support"].includes(zone)
-            : !/exhaust-(duct|pipe|inner-wall)|intake-duct|inlet-duct|silencer|intake-throat|inlet-throat|door-|inlet-actuator/.test(data.apuRole));
+            : !/exhaust-(duct|pipe|inner-wall|wall-band-clamps)|intake-duct|inlet-duct|silencer|intake-throat|inlet-throat|door-|inlet-actuator/.test(data.apuRole));
         }
         if(view==="engine" && detail.value==="mount" && p.id==="nacelles")
           m.visible=m.userData.side===1 && isSuspensionHardware(data.installationRole);
         if(view==="nose" && (data.gearBrace||data.retract))m.visible=true;
-        if(gear && detail.value==="leg" && (data.gearWell||data.bayOpening||data.mainBay||
+        if(gear && detail.value!=="bay" && (data.gearWell||data.bayOpening||data.mainBay||
           data.mainPanel||data.doorGrid||data.gearDoor||data.inner737||
           /^(main-door-|nose-bay-|nose-leg-door|main-strut-door)/.test(m.geometry.name)))m.visible=false;
+        if(brakes() && /tyre|wheel-hub|wheel-hardware|wheel-valve|wheel-port|hubcap/.test(m.geometry.name))
+          m.visible=false;
         if(view==="doors"){
           if(data.cabinRole)m.visible=true;
           const panel=data.airframeDoor as DoorPanel|undefined;
@@ -107,7 +124,11 @@ export function inspectFleet(model:AircraftModel,renderer:THREE.WebGLRenderer,sc
             applyDoorMotion(m,selected?t:0);
           }
         }
-        if(view==="tail"&&data.tailMount)applyTailMotion(m,tail);
+        if(view==="tail"&&data.tailMount){
+          applyTailMotion(m,tail);
+          if(driveView() && (control==="rudder" ? data.side===0 && data.cover===-1
+              : data.side===1 && data.cover===1)) m.visible=false;
+        }
         if(view==="apu" && (data.apuDoor||data.apuHatch||data.apuLink))
           applyApuMotion(m,t,access?t:0);
         if(view==="engine" && data.reverserOrigin)applyReverserMotion(m,t,data.reverserOrigin);
@@ -124,7 +145,15 @@ export function inspectFleet(model:AircraftModel,renderer:THREE.WebGLRenderer,sc
   function visibleBounds(){
     const bounds=new THREE.Box3();
     for(const p of model.parts.values())if(p.group.visible && !(view==="engine" && views.wing.includes(p.id)))
-      for(const m of p.group.children)if(m instanceof THREE.Mesh && m.visible)bounds.expandByObject(m,true);
+      for(const m of p.group.children)if(m instanceof THREE.Mesh && m.visible){
+        const d=m.geometry.userData;
+        if(brakes() && !m.geometry.name.includes("wheel-brake"))continue;
+        if(wheelView() && !/(^|-)tyre$/.test(m.geometry.name))continue;
+        if(driveView() && (p.id!==(detail.value==="ruddrive"?"vtail":"htail") ||
+          d.tailDrive!==1 || d.side===-1))continue;
+        if(spoilerView() && (!d.spoilerNumber || (detail.value==="linkage" && d.spoilerNumber!==2)))continue;
+        bounds.expandByObject(m,true);
+      }
     return bounds;
   }
   function frame(){
@@ -154,11 +183,18 @@ export function inspectFleet(model:AircraftModel,renderer:THREE.WebGLRenderer,sc
       const size=bounds.getSize(new THREE.Vector3());
       if(view==="wing")dir.set(1,1.35,.35);
       if(view==="tail")dir.set(1,.54,1);
+      if(detail.value==="track")dir.set(-.34,.40,1);
+      if(spoilerView())dir.set(1,.28,-.34);
+      if(detail.value==="linkage")dir.set(.46,-1,-.28);
+      if(driveView())dir.set(.12,detail.value==="ruddrive"?.16:1,detail.value==="ruddrive"?1:-.20);
       if(view==="apu"){
         if(detail.value==="unit")dir.set(-.46,.28,model.aircraftId.startsWith("b757")?-1:1);
         else dir.copy(model.apu.direction);
       }
       if(view==="main"||view==="nose")dir.set(-.52,view==="main"?.48:.12,-1);
+      if(detail.value==="bay")dir.set(-.42,-1,.16);
+      if(brakes())dir.set(-.66,.47,-1);
+      if(wheelView())dir.set(-.38,view==="main"?.72:.1,-1);
       if(view==="engine"){
         if(detail.value==="installed")dir.set(-.23,-.27,1);
         else if(detail.value==="mount")dir.set(-.54,.46,1);
@@ -170,6 +206,8 @@ export function inspectFleet(model:AircraftModel,renderer:THREE.WebGLRenderer,sc
       const span=(v:THREE.Vector3)=>Math.abs(v.x)*size.x+Math.abs(v.y)*size.y+Math.abs(v.z)*size.z;
       extent=1.12*Math.max(span(up),span(across)/camera.aspect)+.19*span(dir.clone().normalize());
     }
+    if(driveView())extent=Math.max(.56,extent*1.35);
+    if(detail.value==="linkage")extent*=1.08;
     controls.maxDistance=Math.max(160,extent*4);
     camera.position.copy(target).addScaledVector(dir.normalize(),extent/(2*Math.tan(camera.fov*Math.PI/360)));
     sun.target.position.copy(target);
@@ -177,6 +215,7 @@ export function inspectFleet(model:AircraftModel,renderer:THREE.WebGLRenderer,sc
     fill.position.set(6,2,dir.z*4);
     const r=Math.max(2,Math.min(32,extent));
     Object.assign(sun.shadow.camera,{left:-r,right:r,top:r,bottom:-r});
+    sun.shadow.normalBias=extent<3?.0009:.005;
     sun.shadow.camera.updateProjectionMatrix();
     controls.update();
     draw();
@@ -187,8 +226,9 @@ export function inspectFleet(model:AircraftModel,renderer:THREE.WebGLRenderer,sc
     for(const b of el.querySelectorAll("nav button"))b.setAttribute("aria-pressed",String((b as HTMLElement).dataset.view===view));
     detail.replaceChildren();
     const add=(id:string,title:string)=>detail.add(new Option(title,id));
-    if(view==="main"||view==="nose"){add("leg","Стойка");add("bay","С нишей и створками");}
+    if(view==="main"||view==="nose"){add("leg","Стойка");add("wheels",view==="main"?"Колёса и тормоза":"Колёса");if(view==="main")add("brakes","Тормоза без колёс");add("bay","С нишей и створками");}
     if(view==="exterior"){add("overall","Общий ракурс");add("front","Спереди · установка двигателей");}
+    if(view==="systems")for(const [id,title] of Object.entries(systems))add(id,title+" · схема");
     if(view==="doors")for(const d of doors)add(d.id,d.label);
     if(view==="engine"){
       add("installed","Пилон и крыло");add("pod","С гондолой");
@@ -196,14 +236,14 @@ export function inspectFleet(model:AircraftModel,renderer:THREE.WebGLRenderer,sc
       add("core","Без гондолы");
     }
     if(view==="apu"){add("unit",model.apu.name);add("installed","Впуск и выхлоп");}
-    if(view==="wing" && spoilers){add("flaps","Закрылки и предкрылки");add("spoilers","Спойлеры");}
-    if(view==="tail"){add("elevator","Руль высоты");add("rudder","Руль направления");add("trim","Стабилизатор");}
+    if(view==="wing" && spoilers){add("flaps","Закрылки и предкрылки");add("track","Каретка закрылка");add("spoilers","Спойлеры");add("linkage","Привод спойлера");}
+    if(view==="tail"){add("elevator","Руль высоты");add("rudder","Руль направления");add("trim","Стабилизатор");add("elevdrive","Привод руля высоты");add("ruddrive","Привод руля направления");}
     const requested=params.get("detail");
     if(fromUrl && requested && [...detail.options].some(o=>o.value===requested))detail.value=requested;
     detail.hidden=!detail.length;
     slider.value=fromUrl?params.get("extension")??"50":"50";
     label.querySelector("span")!.textContent=view==="engine"?"Реверс":view==="apu"?"Створки":view==="wing"?"Выпуск":"Ход";
-    label.hidden=view==="exterior"||(view==="engine"&&(!reverse||detail.value==="core"||detail.value==="mount"))||(view==="apu"&&(detail.value==="unit"||(!inlet&&!access)));
+    label.hidden=view==="systems"||view==="exterior"||(view==="engine"&&(!reverse||detail.value==="core"||detail.value==="mount"))||(view==="apu"&&(detail.value==="unit"||(!inlet&&!access)));
     apply();frame();
   }
   for(const key of Object.keys(views) as View[]){

@@ -30,6 +30,36 @@ export const pylon737 = {
     cowlPanels: "halves",
     rearLinks: 2,
   },
+  "cfm56-7b": {
+    // The attachment arrangement follows TU Delft, fig. 4.3–4.5:
+    // https://repository.tudelft.nl/file/File_fe07dda4-245d-49c1-8d7e-2d398984bb8a#page=67
+    // Dimensions below fit the existing model, separately from the Classic and MAX.
+    noseX: .55,
+    shoulderX: 1.58,
+    noseRise: .014,
+    shoulderRise: .17,
+    halfWidth: .18,
+    aftWingFraction: .27,
+    frontMount: [1.32, .91, .40],
+    frontCaseContact: .535,
+    rearMount: [3.39, .70, .20],
+    rearCaseContact: .440,
+    rearLinks: 3,
+    wingAttachment: "boeing737",
+    thrustLinks: "paired",
+    thrustCase: [1.49, .88, .37],
+    // Three hinges per panel and three lower latches across the center seam.
+    // NTSB AAR-19/03, 737NG CFM56-7B fan cowl installation:
+    // https://www.ntsb.gov/investigations/AccidentReports/Reports/AAR1903.pdf
+    hingeStations: [.76, 1.30, 1.87],
+    latchStations: [.74, 1.28, 1.86],
+    cowlPanels: "halves",
+    flushCowlHardware: true,
+    inboardCowlStrake: true,
+    forwardMountLabel: "Передняя подвеска крепится к корпусу вентилятора через боковые тяги и подвесную скобу.",
+    rearMountLabel: "Задняя подвеска на раме турбины имеет три тяги и уравнительную балку. Две продольные тяги соединяют её с рамой вентилятора.",
+    cowlLabel: "Две створки капота вентилятора. На каждой три верхних шарнира, внизу створки соединены тремя замками.",
+  },
   leap1b: {
     noseX: 0.67,
     shoulderX: 1.93,
@@ -58,4 +88,4 @@ export const pylon737 = {
     rearRocker: true,
     cowlHingeBeam: true,
   },
-} satisfies Record<"cfm3b2" | "leap1b", PylonSpec>;
+} satisfies Record<"cfm3b2" | "cfm56-7b" | "leap1b", PylonSpec>;

@@ -1,3 +1,4 @@
+import { fleetFlapTrack } from "./fleetFlapTrack.ts";
 import { fleetTail } from "./fleetTail.ts";
 // Сборка 3D-модели из определения самолёта. Каждый узел дерева масс получает свою группу мешей,
 // направление разлёта и якорь для выноски. Геометрия строится только из размеров определения,
@@ -36,7 +37,7 @@ import { cockpitGlazing } from "./cockpit.ts";
 import { a320FlightDeck } from "./a320FlightDeck.ts";
 import { a320NeoFlaps } from "./a320NeoFlaps.ts";
 import { a320NeoSlats } from "./a320NeoSlats.ts";
-import { a320GroundSpoilers } from "./a320GroundSpoilers.ts";
+import { a320GroundSpoilers, fleetSpoilers } from "./a320GroundSpoilers.ts";
 import { b737FlightDeck } from "./b737FlightDeck.ts";
 import { b757FlightDeck } from "./b757FlightDeck.ts";
 import { tu214FlightDeck } from "./tu214FlightDeck.ts";
@@ -502,6 +503,9 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
     if(hl.flapType==="single") neoTrailing.set(side,a320NeoFlaps(wing,wingAcCoordinates,hl.flapChordFraction,SLAT));
     groundSpoilers.set(side,a320GroundSpoilers(wing,wingAcCoordinates,neoTrailing.has(side) ? .969 : FLAP,airbusWing));
   }
+  if (!airbusWing) for (const side of [1,-1] as const) {
+    groundSpoilers.set(side,fleetSpoilers(wingShape(side),def.id,flapStart,uFlapEnd,FLAP));
+  }
   const boxPieces = (s: 1 | -1) => {
     const box = neoTrailing.get(s)?.fixed ?? [
       surfaceGeometry(wingShape(s, { chordFrom: SLAT, chordTo: FLAP, spanTo: flapStart }), 30, 32),
@@ -588,7 +592,15 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
   // Обтекатели кареток закрылков — «лодочки» под нижней поверхностью: начинаются под кессоном,
   // выходят за заднюю кромку примерно на четверть хорды; при выпуске хвостовая часть идёт вместе с закрылком.
   const fairings = neoTrailing.size ? [] : [1, -1].flatMap((sd) => [0.3, 0.45, 0.6, 0.74].map((u) => flapTrackFairing(wingShape(sd as 1 | -1), u, FLAP, flapSlide)));
-  const devices=[...highLift(1), ...highLift(-1), ...fairings];
+  const tracks=neoTrailing.size ? [] : ([1,-1] as const).flatMap(side=>
+    [.30,.45,.60,.74].flatMap((u,i)=>{
+      const shell=fairings[(side===1?0:4)+i];
+      shell.name="flap-track-"+(i+1)+"-fairing";
+      shell.userData.trackFairing=i+1;
+      const travel=flapSlide.clone().multiplyScalar(hl.flapType==="double"?.8:1);
+      return fleetFlapTrack(wingShape(side),u,FLAP,travel,shell.userData.hinge,i+1);
+    }));
+  const devices=[...highLift(1), ...highLift(-1), ...fairings,...tracks];
   for(const g of devices){
     const kind=g.userData.hinge?.kind;
     if(g.userData.wingFinish || !kind)continue;
@@ -835,7 +847,7 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
     const installation = pylonSpec && installationGeometry(pylonSpec, segments, lengthK, radiusK, wingAt,
       localPylon, ps90a || style === "leap1a" ? u => wingAt(u, true) : undefined,
       ps90a || style === "leap1a" ? (u, z, upper) =>
-        surfacePoint(wingShape(side), (engZ + side * z) / wingWidth, u, upper).sub(reverserOrigin) : undefined);
+        surfacePoint(wingShape(side), (engZ + side * z) / wingWidth, u, upper).sub(reverserOrigin) : undefined, side);
     if (installation && style === "leap1a") {
       const pylon = installation.fairing;
       pylon.userData.tone = "detailSteel";

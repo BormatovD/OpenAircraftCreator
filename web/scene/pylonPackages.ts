@@ -6,6 +6,6 @@ import { airbusPylons } from "./pylonAirbus.ts";
 
 const packages = { ...airbusPylons, ...pylon737, ...pylon757Tu };
 export function pylonFor(style: NacelleStyle): PylonSpec | undefined {
-  if (style === "separateFlow" || style === "longDuct" || style === "cfm56-7b") return undefined;
+  if (style === "separateFlow" || style === "longDuct") return undefined;
   return packages[style];
 }

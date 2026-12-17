@@ -77,7 +77,7 @@ function report(id: string, model: AircraftModel) {
   const exterior = bounds(meshes(model, "fuselage", "wing.box", "wing.highLift", "wingtips", "htail", "vtail", "nacelles").filter(solids));
   const tail = bounds(meshes(model, "htail").filter(solids));
   const nacelle = bounds(meshes(model, "nacelles").filter(m => m.userData.side === 1
-    && m.geometry.userData.installationRole === "skin"));
+    && ["skin","cowlDoor"].includes(m.geometry.userData.installationRole)));
   const fans = meshes(model, "engines").filter(m => m.userData.side === 1
     && (m.userData.tone === "fanBlade" || (m.userData.spin === "lp" && m.userData.offset?.x === -1.2)));
   let fanRadius = 0;

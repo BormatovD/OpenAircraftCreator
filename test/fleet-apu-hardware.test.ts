@@ -90,3 +90,40 @@ for (const [id, distinguished] of catalog) test(`${id}: installation fittings, i
   }
   for(const g of [...pkg.internal,...pkg.external]) g.dispose();
 });
+
+test("visible sensor looms run outside the actual compressor and hot-section profiles", () => {
+  const shells = ["compressor-case", "load-compressor", "diffuser-case", "combustor-case", "turbine-case"];
+  for (const [id] of catalog) {
+    const def=AIRCRAFT[id], tu=id.startsWith("tu214");
+    useShapes(def);
+    const pkg=tu?tu214Apu(def.fuselage):fleetApu(def)!;
+    const cases=pkg.internal.filter(g=>shells.includes(g.userData.apuRole));
+    const profiles=cases.map(g=>{
+      g.computeBoundingBox();
+      const p=g.getAttribute("position"),y=g.boundingBox!.getCenter(new THREE.Vector3()).y;
+      const stations=new Map<number,number>();
+      for(let i=0;i<p.count;i++){
+        const x=p.getX(i),r=Math.hypot(p.getY(i)-y,p.getZ(i));
+        stations.set(x,Math.max(stations.get(x)??0,r));
+      }
+      return {y,radii:[...stations].sort(([a],[b])=>a-b)};
+    });
+    const harness=pkg.internal.filter(g=>g.userData.apuRole==="routed-sensor-lead");
+    assert.ok(harness.length>=3,id);
+    for(const g of harness){
+      assert.equal(g.userData.apuFinish,"dark");
+      const p=g.getAttribute("position");
+      for(let i=0;i<p.count;i++){
+        const x=p.getX(i),z=p.getZ(i);
+        for(const {y,radii} of profiles){
+          const right=radii.findIndex(([station])=>station>x);
+          if(right<1)continue;
+          const [a,ra]=radii[right-1],[b,rb]=radii[right];
+          const limit=THREE.MathUtils.lerp(ra,rb,(x-a)/(b-a));
+          assert.ok(Math.hypot(p.getY(i)-y,z)>limit-.004,`${g.name} penetrates ${x}`);
+        }
+      }
+    }
+    for(const g of [...pkg.internal,...pkg.external])g.dispose();
+  }
+});
