@@ -1909,6 +1909,11 @@ function applyScenario(id: string | null): void {
 
 function syncAircraftTitle(): void {
   const id = accepted?.aircraftId ?? state.aircraftId;
+  // Use the catalogue preset in a separate tab so the current design and
+  // any FlightCost import remain intact in the editor.
+  const fleet = $<HTMLAnchorElement>("nav-fleet");
+  fleet.href = "/?" + new URLSearchParams({model:id, view:"fleet", unit:"engine", detail:"core", extension:"50"});
+  fleet.title = "Агрегаты · " + aircraftLabel(id) + " · базовая модель в новой вкладке";
   const nameNow = AIRCRAFT[id].shortName ?? aircraftLabel(id);
   document.querySelector(".brand h1")!.textContent = `${nameNow} в разборе`;
   document.title = typePage && presetFor(id)?.icao === typePage ? typePageTitle : `${nameNow} в разборе`;
