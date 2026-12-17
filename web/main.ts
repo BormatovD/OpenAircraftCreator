@@ -677,7 +677,7 @@ function paintPart(part: Part): void {
         toned.set(key,m);
       }
       o.material=toned.get(key)!;
-    } else if (o.geometry.userData.apuFinish) {
+    } else if (o.geometry.userData.apuFinish && (part.id !== "engines" || componentView === "fleet")) {
       const finish=o.geometry.userData.apuFinish;
       const key=o.geometry.userData.apuZone==="door" ? "door-"+finish : finish;
       if(!toned.has(key)){
@@ -1325,7 +1325,8 @@ function applySelection(): void {
           else m.color.copy(m.userData.cutawayColor);
         }
         const fanFace = tone === "fanBlade" || tone === "fanSpinner";
-        if (fanFace && !o.geometry.userData.leapFinish) {
+        const engineFinish = part.id === "engines" && componentView === "fleet" && o.geometry.userData.apuFinish;
+        if (fanFace && !o.geometry.userData.leapFinish && !engineFinish) {
           m.color.set(css(assembledFan ? `--${tone}` : "--lp"));
           m.metalness = 0.45;
           m.roughness = 0.5;
@@ -1352,7 +1353,7 @@ function applySelection(): void {
         } else if ((t === "warn" || t === "bad") && !(fanFace && assembledFan)) {
           m.emissive.copy(t === "bad" ? bad : warn);
           m.emissiveIntensity = 0.4;
-        } else if (o.userData.tone === "hot") {
+        } else if (o.userData.tone === "hot" && !engineFinish) {
           m.emissive.set(css("--hot"));
           m.emissiveIntensity = 0.5;
         } else if (o.userData.tone === "glassFrame") {

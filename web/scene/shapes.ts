@@ -2,6 +2,7 @@
 // Система координат: x — вдоль фюзеляжа назад от носа, y — вверх, z — по размаху вправо. Метры.
 
 import * as THREE from "three";
+import { ps90Fan } from "./ps90Fan.ts";
 import { leap1aFan } from "./leapFan.ts";
 import { B737_800_NACELLE } from "../../src/aircraft/b737ng.ts";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
@@ -792,6 +793,8 @@ export function engineCutaway(e: EngineSpec, mount?: ExhaustMount): EnginePiece[
 
   if (e.fanStyle === "leap1a") {
     out.push(...leap1aFan(R, L, e.fanBlades));
+  } else if (e.fanStyle === "ps90a") {
+    out.push(...ps90Fan(R, L, e.fanBlades, rc));
   } else {
     // Кок вентилятора.
     const spinner = new THREE.LatheGeometry(

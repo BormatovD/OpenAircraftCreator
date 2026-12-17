@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { ps90Combustor } from "./ps90Combustor.ts";
 import type { EnginePiece, NacelleSegment } from "./shapes.ts";
 import { cascadeReverser, nacellePart, nacelleShell, type FleetEnginePackage, type Profile } from "./fleetEngine.ts";
 
@@ -15,65 +15,9 @@ function shellPart(id: NacelleSegment["id"], profile: Profile, kx: number, kr: n
   return nacellePart(id, nacelleShell(profile, kx, kr), name, tone);
 }
 
-function ringAt(x: number, radius: number, thickness: number, segments = 48) {
-  const g = new THREE.CylinderGeometry(radius, radius, thickness, segments, 1, true);
-  return g.rotateZ(Math.PI / 2).translate(x, 0, 0);
-}
-
-function axialCan(x: number, length: number, centerRadius: number, canRadius: number, segments = 12) {
-  const g = new THREE.CylinderGeometry(canRadius, canRadius, length, segments, 1, true);
-  return g.rotateZ(Math.PI / 2).translate(x, centerRadius, 0);
-}
-
 function piece(geometry: THREE.BufferGeometry, tone: EnginePiece["tone"], label: string): EnginePiece {
   geometry.name = label;
   return { geometry, tone, spin: null, offset: new THREE.Vector3(.25,0,0), label };
-}
-
-const combustor = (L: number, rc: number): EnginePiece[] => {
-  // Tubular-annular PS-90A layout: 12 individual flame tubes around an annular
-  // collector, not one smooth annular liner. Tube count/nozzle count from 2007
-  // designer-authored book, printed pp.76–78, figs 5.3–5.7.
-  const parts: EnginePiece[] = [];
-  const cans: THREE.BufferGeometry[] = [];
-  const fuel: THREE.BufferGeometry[] = [];
-  const count = 12;
-  const circle = .51 * rc, canR = .115 * rc;
-  for (let i = 0; i < count; i++) {
-    const a = 2 * Math.PI * i / count;
-    const can = axialCan(.56 * L, .058 * L, circle, canR);
-    can.rotateX(a);
-    cans.push(can);
-    const nozzle = new THREE.CylinderGeometry(.018 * rc,.018 * rc,.05 * L,8);
-    nozzle.rotateZ(Math.PI / 2).translate(.529 * L, circle * Math.cos(a), circle * Math.sin(a));
-    fuel.push(nozzle);
-  }
-  const collector = ringAt(.591 * L,.63 * rc,.012 * L);
-  const front = ringAt(.526 * L,.61 * rc,.012 * L);
-  const igniters = [2, 9].map(i => {
-    const a = 2 * Math.PI * i / count;
-    return new THREE.CylinderGeometry(.016 * rc,.016 * rc,.055 * L,8)
-      .rotateZ(Math.PI / 2).translate(.548 * L,circle * Math.cos(a),circle * Math.sin(a));
-  });
-  const cansGeometry = merge(cans);
-  cansGeometry.userData.componentCount = count;
-  parts.push(piece(cansGeometry, "hot", "PS-90A-tubular-annular-flame-tubes"));
-  parts.push(piece(front, "casing", "PS-90A-combustor-front-ring"));
-  parts.push(piece(collector, "hot", "PS-90A-annular-gas-collector"));
-  // Keep injectors independently selectable and preserve the supported count.
-  const injectorGeometry = merge(fuel);
-  injectorGeometry.userData.componentCount = count;
-  parts.push(piece(injectorGeometry, "detailFuel", "PS-90A-12-fuel-injectors"));
-  const ignitionGeometry = merge(igniters);
-  ignitionGeometry.userData.componentCount = 2;
-  parts.push(piece(ignitionGeometry, "detailSteel", "PS-90A-two-igniters"));
-  return parts;
-};
-
-function merge(geometries: THREE.BufferGeometry[]) {
-  const result = mergeGeometries(geometries)!;
-  geometries.forEach(geometry => geometry.dispose());
-  return result;
 }
 
 const exhaust = (_L: number, rc: number, mount: { spinnerX:number; lengthK:number; radiusK:number }): EnginePiece[] => {
@@ -149,6 +93,6 @@ export const ps90a: FleetEnginePackage = {
     ];
     return out;
   },
-  combustor,
+  combustor: ps90Combustor,
   exhaust,
 };

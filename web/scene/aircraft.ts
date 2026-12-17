@@ -940,6 +940,11 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
     const shell = pieces.findIndex(p => p.tone === "casing" && !p.geometry.name);
     if (shell >= 0) pieces.splice(shell, 1)[0].geometry.dispose();
     pieces.push(...ps90aStructures(engineBareLength, engineFlow.layout.coreRadiusM, { spinnerX, lengthK, radiusK }));
+    for (const { geometry, tone } of pieces) {
+      const hot = /turbine|hot-section|nozzle|mixing-duct/.test(geometry.name);
+      geometry.userData.apuFinish ??= tone === "detailFuel" ? "brass" :
+        tone === "stator" ? "iron" : hot ? "hot" : tone === "detailSteel" ? "alloy" : "steel";
+    }
   }
   for (const side of [1, -1] as const) {
     const basePos = engineFlow.origin.clone();

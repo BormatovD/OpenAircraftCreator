@@ -32,8 +32,35 @@ export function ps90aStructures(length: number, coreRadius: number,
     for (const piece of pieces) piece.dispose();
     return geometry;
   };
-  add(shell([[x(1.23), r(.955)], [x(1.46), r(.988)], [x(1.73), r(.987)], [x(1.92), r(.967)]]),
+  add(shell([[x(1.23), r(.975)], [x(1.35), r(.977)], [x(1.46), r(.988)], [x(1.73), r(.987)], [x(1.92), r(.985)]]),
     "detailSteel", "PS-90A-fan-case");
+  parts[parts.length-1].geometry.userData.ps90Fan = true;
+  // Split flanges follow the same open sector as the casing. Fastener
+  // spacing is illustrative, independent of the number of rotor blades.
+  const joint = (station: number, radius: number, name: string) => {
+    const outer = radius + r(.034);
+    const flange = nacelleShell([[station-.018,radius-.006],[station-.018,outer],
+      [station-.002,outer],[station,outer-.006],[station+.002,outer],
+      [station+.018,outer],[station+.018,radius-.006],[station-.018,radius-.006]],
+      1,1,.72*Math.PI,1.36*Math.PI);
+    const count = Math.round(radius*1.36*Math.PI/r(.097));
+    const heads: THREE.BufferGeometry[] = [];
+    for (let k=0;k<count;k++) {
+      const angle = Math.PI*(.72+1.36*(k+.5)/count);
+      heads.push(new THREE.CylinderGeometry(r(.011),r(.011),.055,6)
+        .rotateZ(Math.PI/2).translate(station,radius+r(.017),0).rotateX(angle));
+    }
+    flange.userData.apuFinish = "iron";
+    const bolts=merge(heads);
+    bolts.userData.apuFinish = "steel";
+    if(name==="fan")flange.userData.ps90Fan=bolts.userData.ps90Fan=true;
+    add(flange,"detailSteel","PS-90A-"+name+"-joint");
+    add(bolts,"detailSteel","PS-90A-"+name+"-joint-fasteners");
+  };
+  joint(x(1.46),r(.988),"fan");
+  joint(x(2.46),coreRadius*.87,"compressor");
+  joint(length*.619,coreRadius*.77,"hpt");
+  joint(length*.674,coreRadius*.81,"lpt");
   add(shell([[separator, r(.62)], [x(2.14), coreRadius * .96],
     [x(2.46), coreRadius * .87], [compressor, coreRadius * .78],
     [length * .522, coreRadius * .75]]), "detailSteel", "PS-90A-compressor-case");
