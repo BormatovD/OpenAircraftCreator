@@ -50,7 +50,9 @@ test("LEAP-1A cowl paint stays on both installed sleeves and the strakes remain 
   for(const side of [1,-1]) {
     const meshes=model.parts.get("nacelles")!.group.children.filter((o):o is THREE.Mesh =>
       o instanceof THREE.Mesh && o.userData.side === side);
-    const movable=meshes.filter(o=>o.geometry.userData.reverserMotion?.role==="sleeve");
+    const movingParts=meshes.filter(o=>o.geometry.userData.reverserMotion?.role==="sleeve");
+    const movable=movingParts.filter(o=>!o.geometry.userData.reverserDetail);
+    const fittings=movingParts.filter(o=>o.geometry.userData.reverserDetail);
     const doors=meshes.filter(o=>o.geometry.userData.installationRole==="cowlDoor");
     const strakes=meshes.filter(o=>o.geometry.name.startsWith("leap1a-strake-"));
     assert.deepEqual([movable.length,doors.length,strakes.length],[2,2,2]);
@@ -59,6 +61,17 @@ test("LEAP-1A cowl paint stays on both installed sleeves and the strakes remain 
       assert.ok(m.userData.offset.equals(doors[0].userData.offset));
     }
     const origin=movable[0].geometry.userData.reverserOrigin;
+    for(const sleeve of movable) {
+      const attached=fittings.filter(o=>o.geometry.userData.reverserDetailParent===sleeve.geometry.name);
+      assert.equal(attached.length,2);
+      for(const fitting of attached) {
+        assert.equal(fitting.geometry.userData.leapFinish,undefined);
+        for(const f of [0,.5,1,0]) {
+          applyReverserMotion(fitting,f,origin);
+          near(fitting.position.x,.62*kx*f);
+        }
+      }
+    }
     for(const o of [...movable,...doors]) {
       const g=o.geometry, coord=g.getAttribute("leapCoord"), p=g.getAttribute("position");
       assert.equal(g.userData.leapFinish,side>0?"port":"starboard");
