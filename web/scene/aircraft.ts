@@ -1,3 +1,6 @@
+import { fleetCoreDetails } from "./fleetCoreDetails.ts";
+import { exhaustDetails } from "./fleetExhaustDetails.ts";
+import { reverserDetails } from "./fleetReverserDetails.ts";
 import { fleetFlapTrack } from "./fleetFlapTrack.ts";
 import { fleetTail } from "./fleetTail.ts";
 // Сборка 3D-модели из определения самолёта. Каждый узел дерева масс получает свою группу мешей,
@@ -858,6 +861,7 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
       }
     }
     if (installation) pg = installation.fairing.translate(nacX, axisY, side * engZ);
+    segments.push(...reverserDetails(style,segments,lengthK,radiusK));
     const shells = segments.flatMap(seg => {
       if (pylonSpec && (seg.id === "fanCowl" && pylonSpec.cowlPanels !== "undivided" ||
           seg.id === "coreCowl" && pylonSpec.coreHingeStations)) {
@@ -885,11 +889,16 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
       }
       seg.geometry.translate(nacX, axisY, side * engZ);
       const motion = seg.geometry.userData.reverserMotion;
-      if (side === 1 && (seg.id === "lip" || seg.id === "inlet" || seg.id === "fanCowl"
+      if (!ps90a) {
+        if (motion) seg.geometry.userData.engineUnit = "reverse";
+        else if (seg.id === "nozzle" || seg.id === "plug") seg.geometry.userData.engineUnit = "nozzle";
+        else if (seg.geometry.name.startsWith("leap1a-ogv")) seg.geometry.userData.engineUnit = "fan";
+      }
+      if (!seg.geometry.userData.reverserDetail && side === 1 && (seg.id === "lip" || seg.id === "inlet" || seg.id === "fanCowl"
         || (seg.id === "reverser" && (!motion || motion.role === "sleeve")))) {
         seg.geometry.userData.flowDuct = true;
       }
-      if (motion && (motion.role === "sleeve" || motion.role === "blocker" || (ps90a && motion.slide[0] !== 0))) {
+      if (motion && (motion.role === "sleeve" || motion.role === "blocker" || motion.slide[0] !== 0)) {
         seg.geometry.userData.reverserOrigin = reverserOrigin;
       }
       if (((ps90a || rb211 || style === "cfm56-7b") && seg.id === "nozzle") || seg.id === "lip") seg.geometry.userData.tone = "detailSteel";
@@ -929,22 +938,28 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
   };
   const pieces = engineCutaway({
     fanDiameterM: e.fanDiameterM,
-    fanStyle: rb211 || pw2037 || isFleetStyle(style) ? style : undefined,
+    fanStyle: rb211 || pw2037 || style === "cfm56-7b" || isFleetStyle(style) ? style : undefined,
     bypassRatio: e.bypassRatio,
     // Длина «голого» двигателя по AC: CFM56-5B 2,94 м (1,70 диаметра вентилятора), LEAP-1A 3,55 м (1,79).
     lengthM: engineBareLength,
     ...e.architecture,
     gearbox: e.cycle.gearbox,
   }, { spinnerX, lengthK, radiusK });
-  if (ps90a) {
+  if (style !== "longDuct" && style !== "separateFlow") {
     const shell = pieces.findIndex(p => p.tone === "casing" && !p.geometry.name);
     if (shell >= 0) pieces.splice(shell, 1)[0].geometry.dispose();
+  }
+  if (ps90a) {
     pieces.push(...ps90aStructures(engineBareLength, engineFlow.layout.coreRadiusM, { spinnerX, lengthK, radiusK }));
     for (const { geometry, tone } of pieces) {
       const hot = /turbine|hot-section|nozzle|mixing-duct/.test(geometry.name);
       geometry.userData.apuFinish ??= tone === "detailFuel" ? "brass" :
         tone === "stator" ? "iron" : hot ? "hot" : tone === "detailSteel" ? "alloy" : "steel";
     }
+  } else if (style !== "longDuct" && style !== "separateFlow") {
+    const rc = engineFlow.layout.coreRadiusM;
+    pieces.push(...exhaustDetails(style,pieces,engineBareLength,rc,{spinnerX,lengthK,radiusK}));
+    fleetCoreDetails(style,pieces,engineBareLength,rc,e.fanDiameterM/2);
   }
   for (const side of [1, -1] as const) {
     const basePos = engineFlow.origin.clone();
@@ -956,8 +971,8 @@ export function buildAircraft(def: AircraftDefinition, opts: BuildOptions = {}):
     }
     if (ps90a) continue;
     // Внешние кольца ядра, коллектор подачи и коробка приводов — неподвижные детали.
-    for (const accessory of engineAccessories(engineBareLength, engineFlow.layout.coreRadiusM, !e.architecture.combustor && !isFleetStyle(style))) {
-      accessory.userData = { side, tone: accessory.userData.tone, spin: null, offset: v3(0, 0, 0), basePos };
+    for (const accessory of engineAccessories(engineBareLength, engineFlow.layout.coreRadiusM, style === "longDuct" || style === "separateFlow")) {
+      accessory.userData = { genericAccessory:true, side, tone: accessory.userData.tone, spin: null, offset: v3(0, 0, 0), basePos };
       engineGeoms.push(accessory);
     }
   }

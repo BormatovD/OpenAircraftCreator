@@ -1318,7 +1318,7 @@ function applySelection(): void {
         const m = o.material as THREE.MeshStandardMaterial;
         const tone = o.userData.tone;
         // Keep the educational spool colours available in the cutaway.
-        if (part.id === "engines" && model?.engineFlow.layout.style === "leap1a"
+        if (part.id === "engines" && componentView !== "fleet" && model?.engineFlow.layout.style === "leap1a"
           && (tone === "lp" || tone === "hp" || tone === "stator" || tone === "casing")) {
           m.userData.cutawayColor ??= m.color.clone();
           if (assembledFan) m.color.set("#282d32");
