@@ -318,6 +318,14 @@ function centerPedestal(): Parts {
   }
   knob(3.449, 0, .026, "cockpitTuGrip", .027);
   tile(radios, 3.509, 0, .031, .097, "cockpitTuCream", .015, .005);
+  // Shorten the radio rack behind the throttles to clear the transverse seat rails.
+  for (const part of parts) {
+    const positions = part.getAttribute("position");
+    for (let i = 0; i < positions.count; i++) {
+      const x = positions.getX(i);
+      if (x > 3.17) positions.setX(i, 3.17 + .75 * (x - 3.17));
+    }
+  }
   return parts;
 }
 

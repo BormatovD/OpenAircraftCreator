@@ -143,8 +143,8 @@ test("Ту-214: шесть основных экранов и отдельное
   assert.ok(deck.geometry.some(part => part.userData.cockpitRole === "engineerSeat"));
   const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
   try {
-    const view = new THREE.Vector3(4.29, .87, .82);
-    const direction = new THREE.Vector3(4.248, .475, -1.33).sub(view).normalize();
+    const view = new THREE.Vector3(3.85, .87, .82);
+    const direction = new THREE.Vector3(3.808, .475, -1.30).sub(view).normalize();
     const meshes = deck.geometry.map(part => new THREE.Mesh(part, material));
     const monitor = new THREE.Raycaster(view, direction).intersectObjects(meshes)[0]?.object;
     assert.ok(monitor instanceof THREE.Mesh);

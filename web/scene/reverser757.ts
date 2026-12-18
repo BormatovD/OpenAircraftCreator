@@ -7,7 +7,7 @@ export type Reverser757Style = "rb211" | "pw2037";
 /** Metres in the scaled nacelle datum: inlet x=0, centreline y=z=0.
  * Stations, travel and linkage angles are illustrative, not maintenance data. */
 export interface ReverserMotion {
-  style: Reverser757Style | FleetStyle;
+  style: Reverser757Style | FleetStyle | "cfm56-7b";
   role: "sleeve" | "cascade" | "blocker" | "frame";
   pivot: [number, number, number];
   axis: [number, number, number];

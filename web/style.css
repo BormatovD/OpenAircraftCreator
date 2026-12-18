@@ -2783,3 +2783,14 @@ body.evolution-mode > .right { display: none; }
 .report-dialog button:disabled { opacity: .6; cursor: wait; }
 .report-dialog a { color: var(--accent); }
 .report-dialog form { display: flex; justify-content: flex-end; margin-top: 12px; }
+
+@media (max-width: 620px) {
+  body:not(.method-mode) .mobile-options { order: 1; }
+  body:not(.method-mode) .brand { flex-basis: 0; }
+  body:not(.method-mode) .brand h1 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .bar .views { flex: 1 0 100%; justify-content: space-between; gap: 2px; flex-wrap: wrap; }
+  .bar .views a { padding: 9px 4px; font-size: 13px; }
+}
+@media (max-width: 355px) {
+  .bar .views a { padding-inline: 2px; font-size: 12px; }
+}

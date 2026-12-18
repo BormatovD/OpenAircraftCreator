@@ -677,7 +677,7 @@ function paintPart(part: Part): void {
         toned.set(key,m);
       }
       o.material=toned.get(key)!;
-    } else if (o.geometry.userData.apuFinish) {
+    } else if (o.geometry.userData.apuFinish && (part.id !== "engines" || componentView === "fleet")) {
       const finish=o.geometry.userData.apuFinish;
       const key=o.geometry.userData.apuZone==="door" ? "door-"+finish : finish;
       if(!toned.has(key)){
@@ -1318,14 +1318,15 @@ function applySelection(): void {
         const m = o.material as THREE.MeshStandardMaterial;
         const tone = o.userData.tone;
         // Keep the educational spool colours available in the cutaway.
-        if (part.id === "engines" && model?.engineFlow.layout.style === "leap1a"
+        if (part.id === "engines" && componentView !== "fleet" && model?.engineFlow.layout.style === "leap1a"
           && (tone === "lp" || tone === "hp" || tone === "stator" || tone === "casing")) {
           m.userData.cutawayColor ??= m.color.clone();
           if (assembledFan) m.color.set("#282d32");
           else m.color.copy(m.userData.cutawayColor);
         }
         const fanFace = tone === "fanBlade" || tone === "fanSpinner";
-        if (fanFace && !o.geometry.userData.leapFinish) {
+        const engineFinish = part.id === "engines" && componentView === "fleet" && o.geometry.userData.apuFinish;
+        if (fanFace && !o.geometry.userData.leapFinish && !engineFinish) {
           m.color.set(css(assembledFan ? `--${tone}` : "--lp"));
           m.metalness = 0.45;
           m.roughness = 0.5;
@@ -1352,7 +1353,7 @@ function applySelection(): void {
         } else if ((t === "warn" || t === "bad") && !(fanFace && assembledFan)) {
           m.emissive.copy(t === "bad" ? bad : warn);
           m.emissiveIntensity = 0.4;
-        } else if (o.userData.tone === "hot") {
+        } else if (o.userData.tone === "hot" && !engineFinish) {
           m.emissive.set(css("--hot"));
           m.emissiveIntensity = 0.5;
         } else if (o.userData.tone === "glassFrame") {
@@ -1908,6 +1909,11 @@ function applyScenario(id: string | null): void {
 
 function syncAircraftTitle(): void {
   const id = accepted?.aircraftId ?? state.aircraftId;
+  // Use the catalogue preset in a separate tab so the current design and
+  // any FlightCost import remain intact in the editor.
+  const fleet = $<HTMLAnchorElement>("nav-fleet");
+  fleet.href = "/?" + new URLSearchParams({model:id, view:"fleet", unit:"engine", detail:"core", extension:"50"});
+  fleet.title = "Агрегаты · " + aircraftLabel(id) + " · базовая модель в новой вкладке";
   const nameNow = AIRCRAFT[id].shortName ?? aircraftLabel(id);
   document.querySelector(".brand h1")!.textContent = `${nameNow} в разборе`;
   document.title = typePage && presetFor(id)?.icao === typePage ? typePageTitle : `${nameNow} в разборе`;

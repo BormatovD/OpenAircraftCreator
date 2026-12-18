@@ -34,7 +34,7 @@ export const B737_800: AircraftDefinition = {
     fanDiameterM: 1.55,
     bypassRatio: 5.1,
     overallPressureRatio: 27.61, // ICAO databank, UID 8CM051, sea-level rating
-    architecture: { fanBlades: 24, boosterStages: 3, hpcStages: 9, hptStages: 1 },
+    architecture: { fanBlades: 24, boosterStages: 3, hpcStages: 9, hptStages: 1, lptStages: 4, exhaust: "separateNozzles" },
     installation: "close-coupled",
     nacelleRaiseM: 0,
     // Installed envelope from the 737-800 mesh, scaled to the shared shell.

@@ -1,7 +1,12 @@
+import { airfoilRow } from "./airfoilRow.ts";
+import { cfm7bCombustor, cfm7bExhaust, cfm7bNacelleDetail } from "./cfm7bDetail.ts";
 // Параметрические формы: фюзеляж по сечениям, несущие поверхности с профилем, тела вращения.
 // Система координат: x — вдоль фюзеляжа назад от носа, y — вверх, z — по размаху вправо. Метры.
 
 import * as THREE from "three";
+import { ps90Stages } from "./ps90Stages.ts";
+import { ps90Bleed } from "./ps90Bleed.ts";
+import { ps90Fan } from "./ps90Fan.ts";
 import { leap1aFan } from "./leapFan.ts";
 import { B737_800_NACELLE } from "../../src/aircraft/b737ng.ts";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
@@ -506,7 +511,7 @@ export type EngineSpec = EngineArchitecture & {
   fanDiameterM: number;
   bypassRatio: number;
   lengthM: number;
-  fanStyle?: "rb211" | "pw2037" | FleetStyle;
+  fanStyle?: "rb211" | "pw2037" | "cfm56-7b" | FleetStyle;
   /** Редуктор вентилятора: быстроходная ТНД из трёх ступеней. */
   gearbox?: boolean;
 };
@@ -553,44 +558,6 @@ function stagesAlong(n: number, x0: number, x1: number, r0: number, r1: number, 
   return mergeGeometries(parts)!;
 }
 
-const compressorSection = [[-0.46, 0], [-0.10, 0.12], [0.48, 0.16], [0.12, -0.02], [-0.20, -0.04]];
-// Normalised axial chord and section thickness. Turbine camber is applied below.
-const turbineSection = [[-0.48, 0], [-0.36, 0.10], [-0.08, 0.13], [0.26, 0.07], [0.48, 0.01],
-  [0.26, -0.03], [-0.08, -0.07], [-0.36, -0.06]];
-
-function bladeRow(x: number, hub: number, tip: number, pitch: number, stator: boolean,
-  count = stator ? 27 : 24, turbine = false): THREE.BufferGeometry {
-  const pos: number[] = [], idx: number[] = [];
-  const section = turbine ? turbineSection : compressorSection;
-  for (let i = 0; i < count; i++) {
-    const start = pos.length / 3;
-    for (let level = 0; level <= 2; level++) {
-      const u = level / 2;
-      const r = hub + (tip - hub) * u;
-      const sweep = (stator ? -1 : 1) * (0.65 + u * 0.5);
-      for (const [chord, camber] of section) {
-        const spacing = 2 * Math.PI * r / count;
-        const tangent = turbine
-          ? spacing * (sweep * (chord + 0.45 * (1 - 4 * chord * chord)) + camber)
-          : (sweep * chord + camber) * pitch;
-        const theta = (i + (stator ? 0.5 : 0)) * Math.PI * 2 / count + tangent / r;
-        pos.push(x + chord * pitch * (0.93 - 0.15 * u), r * Math.cos(theta), r * Math.sin(theta));
-      }
-    }
-    const n = section.length;
-    for (let level = 0; level < 2; level++) for (let j = 0; j < n; j++) {
-      const a = start + level * n + j, b = start + level * n + (j + 1) % n;
-      idx.push(a, b, b + n, a, b + n, a + n);
-    }
-    for (let j = 1; j < n - 1; j++) idx.push(start + 2 * n, start + 2 * n + j, start + 2 * n + j + 1);
-  }
-  const row = new THREE.BufferGeometry();
-  row.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-  row.setIndex(idx);
-  row.computeVertexNormals();
-  return row;
-}
-
 function compressorRows(stages: number, spool: Spool, x0: number, x1: number, r0: number, r1: number,
   bore: number, offset: THREE.Vector3, bladeCounts?: readonly number[]): EnginePiece[] {
   const pitch = (x1 - x0) / stages;
@@ -600,13 +567,17 @@ function compressorRows(stages: number, spool: Spool, x0: number, x1: number, r0
     const tip = THREE.MathUtils.lerp(r0, r1, t);
     const hub = tip * THREE.MathUtils.lerp(0.58, 0.79, t);
     const x = x0 + i * pitch;
-    const drum = rotorDisc(x + pitch * 0.10, hub, pitch * 0.32, bore);
+    const section = [[bore,.07],[.42*hub,.07],[.55*hub,.18],[.79*hub,.18],
+      [.91*hub,.06],[hub,.06],[hub,.44],[.91*hub,.44],[.79*hub,.32],
+      [.55*hub,.32],[.42*hub,.43],[bore,.43],[bore,.07]];
+    const drum = axisX(new THREE.LatheGeometry(section.map(([radius,at]) =>
+      new THREE.Vector2(radius,x+pitch*at)),64));
     drum.deleteAttribute("uv");
-    rotors.push(drum, bladeRow(x + 0.25 * pitch, hub, tip, pitch * 0.46, false, bladeCounts?.[i]));
+    rotors.push(drum, airfoilRow(bladeCounts?.[i] ?? 24, x + .25*pitch, .46*pitch, hub, tip, false, false));
     const rim = [new THREE.Vector2(tip * 1.012, x), new THREE.Vector2(tip * 1.012, x + pitch)];
-    const shroud = axisX(new THREE.LatheGeometry(rim, 32, Math.PI * 0.5, Math.PI * 1.5));
+    const shroud = axisX(new THREE.LatheGeometry(rim, 48, Math.PI * .25, Math.PI * 1.5));
     shroud.deleteAttribute("uv");
-    stators.push(shroud, bladeRow(x + 0.75 * pitch, hub * 1.02, tip * 1.012, pitch * 0.46, true));
+    stators.push(shroud, airfoilRow(27, x + .75*pitch, .46*pitch, hub*1.02, tip*1.012, false, true));
   }
   const rotor = mergeGeometries(rotors)!;
   rotor.name = spool + "-compressor";
@@ -631,11 +602,11 @@ function turbineRows(e: EngineSpec, spool: Spool, stages: number, x0: number, x1
     const hub = r0 * (spool === "lp" ? 0.64 : 0.70);
     // Unknown counts are representative only. Use opposed camber to distinguish
     // the upstream nozzle from the working row that follows on the spool.
-    guides.push(bladeRow(x + 0.23 * pitch, hub * 1.01, vaneTip, 0.45 * pitch, true, counts?.vanes ?? 36, true));
+    guides.push(airfoilRow(counts?.vanes ?? 36, x + .23*pitch, .45*pitch, hub*1.01, vaneTip, true, true));
     const outerBand = rotorDisc(x + 0.12 * pitch, vaneTip * 1.018, 0.21 * pitch, vaneTip * 0.996, 96);
     outerBand.deleteAttribute("uv");
     guides.push(outerBand);
-    rotors.push(bladeRow(x + 0.72 * pitch, hub, bladeTip, 0.49 * pitch, false, counts?.rotor ?? 48, true));
+    rotors.push(airfoilRow(counts?.rotor ?? 48, x + .72*pitch, .49*pitch, hub, bladeTip, true, false));
     // A narrow web links the shaft boss to the thicker blade platform.
     const webProfile = [[bore, 0.56], [hub * 0.40, 0.56], [hub * 0.52, 0.68],
       [hub * 0.77, 0.68], [hub * 0.87, 0.55], [hub, 0.55], [hub, 0.91],
@@ -792,6 +763,8 @@ export function engineCutaway(e: EngineSpec, mount?: ExhaustMount): EnginePiece[
 
   if (e.fanStyle === "leap1a") {
     out.push(...leap1aFan(R, L, e.fanBlades));
+  } else if (e.fanStyle === "ps90a") {
+    out.push(...ps90Fan(R, L, e.fanBlades, rc));
   } else {
     // Кок вентилятора.
     const spinner = new THREE.LatheGeometry(
@@ -832,22 +805,26 @@ export function engineCutaway(e: EngineSpec, mount?: ExhaustMount): EnginePiece[
     out.push({ geometry: mergeGeometries([...blades, hubDisc])!, tone: e.fanStyle ? "fanBlade" : "lp", spin: "lp", offset: v(-1.2) });
   }
 
+  const sevenB = e.fanStyle === "cfm56-7b";
   const detailed = !!e.fanStyle || e.spools === 3;
   const shaftRadius = { lp: rc * 0.07, ip: rc * 0.11, hp: rc * 0.15 };
-  if (detailed) {
+  if (e.fanStyle === "ps90a") {
+    out.push(...ps90Stages(e, rc, "lpc"), ...ps90Stages(e, rc, "hpc"), ...ps90Bleed(L, rc));
+  } else if (detailed) {
     const middle = e.spools === 3;
     const split = (middle ? 0.36 : 0.30) * L;
     out.push(...compressorRows(middle ? e.ipcStages : e.boosterStages, middle ? "ip" : "lp",
       0.20 * L, split, rc, rc * 0.85, middle ? shaftRadius.ip : shaftRadius.lp, v(-0.6), e.compressorBlading?.[middle ? "ip" : "lp"]));
     // Leave room for the feed arms ahead of the annular dome.
-    const compressorEnd = (e.combustor || fleet ? 0.517 : 0.53) * L;
+    const compressorEnd = (e.combustor || fleet || sevenB ? 0.517 : 0.53) * L;
     out.push(...compressorRows(e.hpcStages, "hp", split + 0.02 * L, compressorEnd, rc * 0.83, rc * 0.65,
       shaftRadius.hp, v(-0.15), e.compressorBlading?.hp));
   } else {
     out.push({ geometry: stagesAlong(e.boosterStages, 0.2 * L, 0.29 * L, rc * 0.95, rc * 0.88), tone: "lp", spin: "lp", offset: v(-0.6) });
     out.push({ geometry: stagesAlong(e.hpcStages, 0.32 * L, 0.52 * L, rc * 0.78, rc * 0.5), tone: "hp", spin: "hp", offset: v(-0.15) });
   }
-  if (fleet) out.push(...fleet.combustor(L, rc));
+  if (sevenB) out.push(...cfm7bCombustor(L, rc));
+  else if (fleet) out.push(...fleet.combustor(L, rc));
   else if (e.combustor) out.push(...combustorPieces(e.combustor, L, rc));
   else {
     const comb = new THREE.TorusGeometry(rc * 0.56, rc * 0.13, 16, 48);
@@ -855,7 +832,9 @@ export function engineCutaway(e: EngineSpec, mount?: ExhaustMount): EnginePiece[
     comb.translate(0.56 * L, 0, 0);
     out.push({ geometry: comb, tone: "hot", spin: null, offset: v(0.25) });
   }
-  if (e.turbineBlading || fleet) {
+  if (e.fanStyle === "ps90a") {
+    out.push(...ps90Stages(e, rc, "hpt"), ...ps90Stages(e, rc, "lpt"));
+  } else if (e.turbineBlading || fleet || sevenB) {
     out.push(...turbineRows(e, "hp", e.hptStages, 0.60 * L, (e.spools === 3 ? 0.647 : 0.675) * L,
       rc * 0.62, rc * 0.69, shaftRadius.hp, v(0.6)));
     if (e.spools === 3) out.push(...turbineRows(e, "ip", e.iptStages, 0.650 * L, 0.687 * L,
@@ -904,6 +883,10 @@ export function engineCutaway(e: EngineSpec, mount?: ExhaustMount): EnginePiece[
     const scale = e.fanDiameterM / (rb ? 1.88 : 1.99);
     const datum = mount ?? { lengthK: scale, radiusK: scale, spinnerX: rb ? (5.50 - 5.0359) * scale : .90 * scale - .10 * L };
     return [...out, ...exhaust757(e.fanStyle, L, rc, datum)];
+  }
+  if (sevenB) {
+    const k = e.fanDiameterM / 1.55;
+    return [...out, ...cfm7bExhaust(L,rc,mount ?? {lengthK:k,radiusK:k,spinnerX:.86*k-.1})];
   }
   const plug = new THREE.LatheGeometry(
     [
@@ -1025,7 +1008,7 @@ export function nacelleStyleFor(engine: EngineDef): NacelleStyle {
 export function nacelleSegments(style: NacelleStyle, lengthK: number, radiusK: number): NacelleSegment[] {
   if (isFleetStyle(style)) return fleetPackages[style].nacelle(lengthK, radiusK);
   const P = NACELLE_PROFILES[style];
-  return Object.entries(P.segs).flatMap(([id, pts]): NacelleSegment[] => {
+  const segments = Object.entries(P.segs).flatMap(([id, pts]): NacelleSegment[] => {
     if (style === "rb211" || style === "pw2037") {
       if (id === "bypassLiner") return [];
       if (id === "reverser") return reverser757Segments(style, pts, P.segs.bypassLiner, lengthK, radiusK);
@@ -1052,6 +1035,7 @@ export function nacelleSegments(style: NacelleStyle, lengthK: number, radiusK: n
     g.name = "nacelle-" + id;
     return [{ id: id as NacelleSegment["id"], geometry: g }];
   });
+  return style === "cfm56-7b" ? cfm7bNacelleDetail(segments,lengthK,radiusK) : segments;
 }
 
 export function nacelleFanFace(style: NacelleStyle, lengthK: number): number {
