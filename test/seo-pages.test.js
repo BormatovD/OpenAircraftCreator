@@ -1,3 +1,4 @@
+import {tourPages,tourPageAt} from '../web/tourPages.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -27,7 +28,7 @@ test('canonical editor links are in the collapsed sidebar of the homepage', () =
   const links = Array.from(catalog.matchAll(/<a href="([^"]+)">/g), ([, href]) => href);
   assert.deepEqual(links, paths);
   assert.deepEqual(Array.from(sitemap.matchAll(/<loc>(.*?)<\/loc>/g), ([, url]) => url),
-    [`${siteOrigin}/`, ...paths.map(path => siteOrigin + path)]);
+    [`${siteOrigin}/`, ...paths.map(path => siteOrigin + path), ...tourPages.map(p=>siteOrigin+p.path)]);
 });
 
 test('type URLs render the editor and their closed, crawlable aircraft information', () => {
@@ -61,5 +62,18 @@ test('type URLs render the editor and their closed, crawlable aircraft informati
     const expected = PRESETS.filter(preset => preset.icao === type)
       .flatMap(preset => preset.layouts.map(layout => [preset.aircraftId, layout.id]));
     assert.deepEqual(layouts, expected);
+  }
+});
+
+test('all part lessons have static text, a canonical URL and crawlable links',()=>{
+  const home=renderAircraftEditor(shell);
+  assert.equal(new Set(tourPages.map(p=>p.path)).size,15);
+  for(const part of tourPages){
+    const html=renderAircraftEditor(shell,undefined,part);
+    assert.equal(tourPageAt(part.path)?.id,part.id);
+    assert.ok(home.includes(`href="${part.path}"`));
+    assert.ok(html.includes(`rel="canonical" href="${siteOrigin}${part.path}"`));
+    assert.equal(html.match(/<article>(.*?)<\/article>/s)[1].match(/<h3>/g).length,part.id==="engines"?5:4);
+    assert.equal(JSON.parse(html.match(/application\/ld\+json">(.*?)<\/script>/s)[1]).url,siteOrigin+part.path);
   }
 });

@@ -91,6 +91,8 @@ const COMPOSITE_PARTS: Record<string, string> = { compositeBox: "wing.box", comp
 const launchParams = new URLSearchParams(window.location.search);
 const typePage = aircraftTypeForPath(window.location.pathname);
 const typePageTitle = document.title;
+const partPage=tourPageAt(location.pathname);
+const explicitConfig=["ac","aircraft","engine","layout","embed"].some(key=>launchParams.has(key));
 if (typePage && !["ac", "aircraft", "model"].some(key => launchParams.has(key))) {
   launchParams.set("ac", typePage);
 }
@@ -1305,6 +1307,7 @@ function applySelection(): void {
     const t = tint.get(part.id);
     const glass = !cabinDoorView && inspectionGhost(part.id);
     const backdrop = engineBackdrop(part.id);
+    if(backdrop && document.body.classList.contains("tour")) part.group.visible=false;
     part.group.traverse((o) => {
       if (o instanceof THREE.Mesh && !o.userData.isEdge) {
         if (part.id === "engines") {
@@ -1915,6 +1918,10 @@ function syncAircraftTitle(): void {
   fleet.href = "/?" + new URLSearchParams({model:id, view:"fleet", unit:"engine", detail:"core", extension:"50"});
   fleet.title = "Агрегаты · " + aircraftLabel(id) + " · базовая модель в новой вкладке";
   const nameNow = AIRCRAFT[id].shortName ?? aircraftLabel(id);
+  if(!explicitConfig && !isLocalReview && (typePage ? presetFor(id)?.icao===typePage : id==="a320ceo")){
+    document.title=typePageTitle;
+    return;
+  }
   document.querySelector(".brand h1")!.textContent = `${nameNow} в разборе`;
   document.title = typePage && presetFor(id)?.icao === typePage ? typePageTitle : `${nameNow} в разборе`;
 }
@@ -2414,7 +2421,7 @@ function renderMetrics(): void {
     </button>
     </div>
     ${cmp ? `<div class="kpi-compare">${AIRCRAFT_LABEL[scenario!.compareWith!]}: ${nf(cmp.fuelPerSeatPer100KmKg, 3)} кг/100 км, OEW ${fmtKg(cmp.oewKg)}</div>` : ""}`;
-  metrics.append(engineFlowKey);
+  ($("tour-key") ?? metrics).append(engineFlowKey);
   metrics.querySelector<HTMLElement>(".kpi-strip")!.scrollLeft = scrollLeft;
   // Невыполнимый рейс / ноль пассажиров: нельзя показывать NaN как реальный расход.
   if (!Number.isFinite(ev.fuelPerSeatPer100KmKg)) {
@@ -3003,10 +3010,55 @@ renderer.domElement.addEventListener("pointerup", (e) => {
   raycaster.setFromCamera(pointer, camera);
   const hit = raycaster.intersectObjects(model.root.children, true).find((h) => h.object.visible && h.object.userData.partId && !inspectionGhost(h.object.userData.partId));
   const tab = hit?.object.userData.hinge?.kind === "spoiler" ? SPOILERS_TAB : undefined;
+  if(touring){
+    if(!hit || state.selected)return;
+    const id=tourHitPart(hit.object);
+    if(tourList.querySelector(`[data-part="${id}"]`))tourPart(id);
+    else goEditor(id);
+    return;
+  }
   select(hit ? (hit.object.userData.partId as string) : null, hit?.object.userData.side ?? 0, undefined, tab);
 });
 
+// Match the assembly shown by the list, including its outer shell.
+function tourHitPart(object:THREE.Object3D):string {
+  const id=object.userData.partId;
+  if(id==="nacelles")return "engines";
+  if(id==="wingtips")return "wing.box";
+  if(id==="fuselage" && isCockpitGlazing(object.userData.tone))return "instruments";
+  return id;
+}
+
 let hoverFrame = 0;
+let hoveredRow:HTMLButtonElement|null=null;
+let hoveredPart:string|null=null;
+function highlightTourPart(id:string|null){
+  if(id===hoveredPart)return;
+  hoveredPart=id;
+  if(id && model)locator.show(model,id,false);
+  else locator.clear();
+  const row=id?tourList.querySelector<HTMLButtonElement>(`[data-part="${id}"]`):null;
+  if(row===hoveredRow)return;
+  hoveredRow?.classList.remove("model-hover");
+  hoveredRow=row;
+  if(row){
+    row.classList.add("model-hover");
+    revealPart(row);
+  }
+}
+function clearModelHover(){
+  cancelAnimationFrame(hoverFrame);
+  highlightTourPart(null);
+  renderer.domElement.style.cursor="";
+  if(state.hovered!==null){
+    state.hovered=null;
+    applyExplode();
+  }
+}
+renderer.domElement.addEventListener("pointerleave",clearModelHover);
+renderer.domElement.addEventListener("pointerdown",clearModelHover);
+renderer.domElement.addEventListener("pointercancel",()=>{downAt=null;clearModelHover()});
+window.addEventListener("blur",()=>{downAt=null;clearModelHover()});
 renderer.domElement.addEventListener("pointermove", (e) => {
   if (cardPreview || componentView || cabinView() || reviewingCockpit() || !model || downAt) return;
   cancelAnimationFrame(hoverFrame);
@@ -3016,6 +3068,13 @@ renderer.domElement.addEventListener("pointermove", (e) => {
     raycaster.setFromCamera(pointer, camera);
     const hit = raycaster.intersectObjects(model!.root.children, true).find((h) => h.object.visible && h.object.userData.partId && !inspectionGhost(h.object.userData.partId));
     const id = hit ? (hit.object.userData.partId as string) : null;
+    if(touring){
+      // The list identifies the part. Keep engineering callouts out of the tour.
+      const part=hit && !state.selected ? tourHitPart(hit.object) : null;
+      highlightTourPart(part);
+      renderer.domElement.style.cursor=part?"pointer":"";
+      return;
+    }
     if (id !== state.hovered) {
       state.hovered = id;
       renderer.domElement.style.cursor = id ? "pointer" : "";
@@ -3025,7 +3084,7 @@ renderer.domElement.addEventListener("pointermove", (e) => {
 });
 
 window.addEventListener("keydown", (e) => {
-  if (e.key !== "Escape") return;
+  if (e.key !== "Escape" || document.querySelector("#tour-directory[open]")) return;
   if (insideView()) {
     const menu = $<HTMLDetailsElement>("cockpit-view-controls");
     if (menu.open) {
@@ -3555,15 +3614,17 @@ if (componentView && model) {
     stepCamera(dt);
     pose();
     animateLights(dt);
-    if (model && !reduceMotion && state.spin) {
-      if (engineFlow?.group.visible) engineFlow.advance(dt);
+    const lesson=touring && state.selected==="engines";
+    if (model && (lesson ? !tourPaused : !reduceMotion && state.spin)) {
+      const dtEngine=lesson?dt*tourSpeed:dt;
+      if (engineFlow?.group.visible) engineFlow.advance(dtEngine);
       const eng = model.parts.get("engines");
       if (eng)
         for (const o of eng.group.children) {
           const sp = o.userData.spin as "lp" | "hp" | null;
           if (sp) {
             const reverse = model.engineFlow.layout.style === "leap1a";
-            o.rotation.x += SPIN[sp] * dt * (reverse ? -1 : 1);
+            o.rotation.x += SPIN[sp] * dtEngine * (reverse ? -1 : 1);
           }
         }
     }
@@ -3576,8 +3637,398 @@ if (componentView && model) {
       interiorPass.render(renderer, scene, camera, cabinView(), refresh, skyDt);
       interiorDirty = false;
     } else renderer.render(scene, camera);
+    if(touring)locator.render(renderer,camera,model,!!state.selected);
     labelRenderer.render(scene, camera);
     recordRenderedUpdate();
     declutter(performance.now());
   });
+}
+
+import "./tour.css";
+import {partGuide} from "./partGuide.ts";
+import {aeroSpanM} from "../src/definition.ts";
+import {tourGroups,tourPageAt} from "./tourPages.ts";
+import {engineLessons,partLessons,type Lesson} from "./partLessons.ts";
+import { PartLocator } from "./partLocator.ts";
+const locator=new PartLocator();
+
+let touring = false;
+let tourSpeed = 1;
+let tourPaused = reduceMotion;
+let tourStep = 0;
+const tourDirection = new THREE.Vector3();
+const tourHead = document.createElement("header");
+const tourFoot = document.createElement("section");
+tourHead.id = "tour-head";
+tourFoot.id = "tour-foot";
+document.body.append(tourHead,tourFoot);
+
+const tourList = document.createElement("nav");
+tourList.id="tour-list";
+tourList.setAttribute("aria-label","Агрегаты самолёта");
+const partPicker=document.createElement("select");
+partPicker.setAttribute("aria-label","Все агрегаты");
+partPicker.add(new Option("Все агрегаты",""));
+partPicker.add(new Option("Каталог и описания","directory"));
+partPicker.onchange=()=>{
+  const id=partPicker.value;
+  partPicker.value="";
+  if(id==="directory")openDirectory();
+  else if(id)tourPart(id);
+};
+tourList.append(partPicker);
+for(const [group,items] of tourGroups){
+  const heading=document.createElement("h2");
+  heading.textContent=group;
+  tourList.append(heading);
+  const options=document.createElement("optgroup");
+  options.label=group;
+  for(const [id,title] of items){
+    const button=document.createElement("button");
+    button.textContent=title;
+    button.dataset.part=id;
+    const preview=()=>{
+      if(touring && model && state.selected!==id)locator.show(model,id,!!state.selected);
+    };
+    button.onpointerenter=e=>{if(e.pointerType!=="touch")preview()};
+    button.onpointerleave=button.onblur=()=>locator.clear();
+    button.onfocus=()=>{if(button.matches(":focus-visible"))preview()};
+    button.onclick=()=>tourPart(id);
+    tourList.append(button);
+    options.append(new Option(title,id));
+  }
+  partPicker.append(options);
+}
+const directory=$<HTMLDialogElement>("tour-directory");
+const directoryButton=document.createElement("button");
+directoryButton.id="directory-open";
+directoryButton.textContent="Каталог и описания";
+directoryButton.setAttribute("aria-haspopup","dialog");
+function openDirectory(){
+  const current=presetFor(state.aircraftId)?.icao;
+  const container=$("directory-aircraft");
+  container.innerHTML=current?`<details class="aircraft-info" open>${renderAircraftDetails(current)}</details>`:"";
+  directory.showModal();
+  directory.scrollTop=0;
+}
+directoryButton.onclick=openDirectory;
+tourList.append(directoryButton);
+document.body.append(tourList);
+window.addEventListener("blur",()=>locator.clear());
+tourList.addEventListener("pointercancel",()=>locator.clear());
+
+const listToggle=document.createElement("button");
+listToggle.id="tour-toggle";
+listToggle.setAttribute("aria-controls",tourList.id);
+listToggle.innerHTML='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M9 4v16M17 9l-3 3 3 3"/></svg>';
+function syncListToggle(){
+  const expanded=!document.body.classList.contains("parts-closed");
+  listToggle.setAttribute("aria-expanded",String(expanded));
+  listToggle.title=expanded?"Свернуть список агрегатов":"Показать список агрегатов";
+  listToggle.setAttribute("aria-label",listToggle.title);
+}
+listToggle.onclick=()=>{
+  clearModelHover();
+  locator.clear();
+  document.body.classList.toggle("parts-closed");
+  syncListToggle();
+  revealPart();
+};
+syncListToggle();
+
+function revealPart(current=tourList.querySelector<HTMLElement>('[aria-pressed="true"]')){
+  if(!current || !tourList.clientWidth)return;
+  if(partPicker.offsetWidth){
+    const x=current.getBoundingClientRect().left-partPicker.getBoundingClientRect().right;
+    if(x<0 || current.getBoundingClientRect().right>tourList.getBoundingClientRect().right)
+      tourList.scrollLeft+=x-4;
+  } else current.scrollIntoView({block:"nearest"});
+}
+
+
+const tourTheme=document.createElement("button");
+tourTheme.id="tour-theme";
+function syncTourTheme(){
+  const dark=document.documentElement.dataset.theme==="dark";
+  tourTheme.title=dark?"Светлая тема":"Тёмная тема";
+  tourTheme.setAttribute("aria-label",tourTheme.title);
+  tourTheme.innerHTML='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">'+
+    (dark?'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>':'<path d="M21 14A9 9 0 0 1 10 3a8 8 0 0 0 11 11Z"/>')+'</svg>';
+}
+function attachTourControls(){
+  tourHead.firstElementChild!.prepend(listToggle);
+  tourHead.firstElementChild!.append(tourTheme);
+  syncTourTheme();
+}
+tourTheme.onclick=()=>{
+  const previous=model;
+  resetTourMaterials();
+  locator.clear();
+  themeBtn.click();
+  syncTourTheme();
+  if(previous && model && state.selected){
+    locator.transferPose(previous,model);
+    refreshLessonTint?.();
+  }
+};
+let refreshLessonTint:(()=>void)|undefined;
+
+function goEditor(id?: string) {
+  clearModelHover();
+  locator.clear();
+  resetTourMaterials();
+  touring = false;
+  document.body.classList.remove("tour");
+  $("metrics").append(engineFlowKey);
+  if (state.selected !== (id ?? null)) select(id ?? null);
+  if(id) {state.drawerOpen=true; renderLevers();}
+  resize();
+}
+
+function tourHome() {
+  clearModelHover();
+  locator.clear();
+  refreshLessonTint=undefined;
+  resetTourMaterials();
+  if (location.hash) {history.replaceState(null,"",location.pathname+location.search);route();}
+  if(touring && state.selected) {
+    camera.position.copy(controls.target).addScaledVector(tourDirection,30);
+    controls.update();
+  }
+  tourList.querySelectorAll<HTMLButtonElement>("button[data-part]").forEach(b=>b.removeAttribute("aria-pressed"));
+  touring = true;
+  document.body.classList.add("tour");
+  select(null);
+  tourHead.innerHTML = `<div class="tour-brand"><b>Aircraft Designer</b>
+    <select aria-label="Самолёт и двигатель" id="tour-aircraft"></select></div>
+    <nav><button aria-pressed="true" id="explore">Изучить</button><button id="edit-plane">Изменить</button><button id="see-results">Результаты</button></nav>`;
+  attachTourControls();
+  tourList.scrollLeft=0;
+  const picker=$<HTMLSelectElement>("tour-aircraft");
+  for(const [id,d] of Object.entries(AIRCRAFT)) picker.add(new Option(aircraftLabel(id)+" · "+d.engine.name,id));
+  picker.value=state.aircraftId;
+  picker.onchange=()=>pickAircraft(picker.value);
+  $("explore").onclick=()=>requestCameraFrame();
+  $("edit-plane").onclick=()=>{goEditor();if(mobileLayout.matches)$("mobile-levers").click()};
+  $("see-results").onclick=()=>{goEditor();if(mobileLayout.matches)$("mobile-results").click();else setRightTab("pr")};
+  tourFoot.innerHTML=`<div class="tour-hint">Вращайте самолёт и выбирайте детали на модели</div>
+    <div class="tour-choices">
+    <button id="tour-motor"><svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="21"/><circle cx="24" cy="24" r="4"/>${Array.from({length:14},(_,i)=>'<path transform="rotate('+i*360/14+' 24 24)" d="M24 20Q25 12 31 7"/>').join("")}</svg>Как работает двигатель</button>
+    <button id="tour-gear"><svg viewBox="0 0 48 48"><path d="M9 5H39M21 5V21H27V5M24 21V36M12 5L21 18M16 36H32"/><rect x="9" y="27" width="8" height="17" rx="3"/><rect x="31" y="27" width="8" height="17" rx="3"/></svg>Уборка шасси</button>
+    <button id="tour-wing"><svg viewBox="0 0 48 48"><path d="M5 23Q2 7 39 22L29 24Q7 28 5 23ZM31 27L39 26L45 35Z M26 31Q27 38 36 40"/></svg>Выпуск закрылков</button></div>`;
+  $("tour-motor").onclick=()=>tourPart("engines");
+  $("tour-gear").onclick=()=>tourPart("gear.main");
+  $("tour-wing").onclick=()=>tourPart("wing.highLift");
+  resize();
+}
+
+function tourPart(id:string) {
+  clearModelHover();
+  locator.clear();
+  if(state.selected===id)return;
+  refreshLessonTint=undefined;
+  resetTourMaterials();
+  if(!state.selected){
+    if(model)locator.capture(model);
+    tourDirection.copy(camera.position).sub(controls.target).normalize();
+  }
+  else {
+    camera.position.copy(controls.target).addScaledVector(tourDirection,30);
+    controls.update();
+    aim=null;
+    cameraFrameReady=false;
+  }
+  tourFoot.scrollTop=0;
+  const interior:Partial<Record<string,InteriorView>>={instruments:"cockpit",furnishings:"seats",operatorItems:"galley"};
+  const view=interior[id];
+  if(view)openInteriorView(view);
+  else select(id,0,undefined,id==="fuselage"?DOORS_TAB:undefined);
+  const engine=id==="engines";
+  const mechanism=inspectedMechanism();
+  const partName=tourList.querySelector(`[data-part="${id}"]`)?.textContent;
+  tourList.querySelectorAll<HTMLButtonElement>("button[data-part]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.part===id)));
+  tourHead.innerHTML=`<div class="tour-brand"><button id="tour-back">← Весь самолёт</button><b>${engine?result.ev.definition.engine.name:aircraftLabel(state.aircraftId)}</b></div>
+    <nav><button data-page="0">Как работает</button><button data-page="1">Устройство</button><button data-page="2">Характеристики</button><button id="tour-edit">Изменить</button></nav>`;
+  attachTourControls();
+  revealPart();
+  $("tour-back").onclick=tourHome;
+  $("tour-edit").onclick=()=>goEditor(id);
+  if(engine){
+    tourStep=0;
+    for(const button of tourHead.querySelectorAll<HTMLButtonElement>("[data-page]"))button.onclick=()=>tourLesson(Number(button.dataset.page));
+    tourLesson(0);
+  } else if(mechanism){
+    const opening=mechanism==="doors"||mechanism==="apu";
+    const title=mechanism==="apu"?"ВСУ · "+$("travel-label").textContent:partName;
+    const tail=isTailControl(mechanism);
+    const [low,high]=tail?[tailReading(mechanism,tailDegrees(mechanism,0)),tailReading(mechanism,tailDegrees(mechanism,1))]:
+      opening?["Закрыто","Открыто"]:["Убрано","Выпущено"];
+    tourFoot.innerHTML=`<div class="tour-travel"><b>${title}</b><output id="travel-value"></output><input type="range" min="0" max="100" value="50" aria-label="${title}"><span>${low}</span><span>${high}</span></div>`;
+    const range=tourFoot.querySelector("input")!;
+    const move=()=>{
+      setInspectionTravel(mechanism,range.valueAsNumber);
+      $("travel-value").textContent=$("travel-position").textContent;
+    };
+    range.oninput=move;
+    if(mechanism==="doors"){
+      const doors=doorOptions.cloneNode(true) as HTMLSelectElement;
+      doors.id="tour-doors";
+      doors.value=doorOptions.value;
+      doors.setAttribute("aria-label","Выбор двери");
+      doors.onchange=()=>{doorOptions.value=doors.value;doorOptions.dispatchEvent(new Event("change"))};
+      range.before(doors);
+    }
+  } else {
+    tourFoot.innerHTML=`<div class="tour-overview"><b>${partName}</b></div>`;
+  }
+  if(!engine){
+    showPartSteps(id);
+    const lessonNodes=[...tourFoot.childNodes];
+    const pages=tourHead.querySelectorAll<HTMLButtonElement>("[data-page]");
+    pages[0].setAttribute("aria-pressed","true");
+    for(const button of pages)button.onclick=()=>{
+      if(!model || button.getAttribute("aria-pressed")==="true")return;
+      const page=Number(button.dataset.page);
+      for(const b of pages)b.setAttribute("aria-pressed",String(b===button));
+      resetTourMaterials();
+      if(page===0){
+        tourFoot.replaceChildren(...lessonNodes);
+        refreshLessonTint?.();
+      }else{
+        const mass=result.ev.masses.byId.get(id)!;
+        tourFoot.replaceChildren(partGuide(id,partName??mass.label,page,result.ev.definition,model,mass));
+      }
+      tourFoot.scrollTop=0;
+    };
+  }
+  resize();
+}
+
+function showLessonSteps(lessons:Lesson[],onStep:(index:number)=>void,initial=0){
+  const steps=document.createElement("div");
+  steps.className="tour-steps";
+  const caption=document.createElement("div");
+  caption.className="tour-caption";
+  caption.innerHTML='<div aria-live="polite"><b></b><p></p></div><button id="tour-next"></button>';
+  const next=caption.querySelector("button")!;
+  const buttons=lessons.map(([title],index)=>{
+    const button=document.createElement("button");
+    button.innerHTML=`<small>0${index+1}</small>${title}`;
+    button.onclick=()=>show(index);
+    steps.append(button);
+    return button;
+  });
+  tourFoot.append(steps,caption);
+  function show(index:number){
+    const [title,text]=lessons[index];
+    buttons.forEach((b,i)=>b.setAttribute("aria-pressed",String(index===i)));
+    caption.querySelector("b")!.textContent=title;
+    caption.querySelector("p")!.textContent=text;
+    next.textContent=index===lessons.length-1?"К началу →":"Далее →";
+    next.onclick=()=>show((index+1)%lessons.length);
+    const active=buttons[index];
+    steps.scrollLeft=active.offsetLeft-steps.offsetLeft+(active.offsetWidth-steps.clientWidth)/2;
+    onStep(index);
+  }
+  show(initial);
+  tourFoot.scrollTop=0;
+}
+
+function illuminate(mesh:THREE.Mesh<THREE.BufferGeometry,THREE.MeshStandardMaterial>){
+  tourMaterials.set(mesh,mesh.material);
+  mesh.material=mesh.material.clone();
+  mesh.material.emissive.set("#bbeb54");
+  mesh.material.emissiveIntensity=.36;
+}
+
+function showPartSteps(id:string){
+  if(!model)return;
+  const wing=result.ev.definition.wing;
+  const lessons=partLessons(aeroSpanM(result.ev.definition),wing.areaM2,model.cabin.seatCount,model.cabin.rows.length)[id];
+  const range=tourFoot.querySelector<HTMLInputElement>("input[type=range]");
+  showLessonSteps(lessons,index=>{
+    const [,,travel,highlight]=lessons[index];
+    if(range && travel!==undefined){
+      range.value=String(travel);
+      range.dispatchEvent(new Event("input"));
+    }
+    refreshLessonTint=()=>highlightPart(highlight);
+    refreshLessonTint();
+  });
+  function highlightPart(highlight?:string){
+    resetTourMaterials();
+    if(!highlight || !tourFoot.querySelector(".tour-steps"))return;
+    model?.parts.get(id)?.group.traverse(o=>{
+      if(!(o instanceof THREE.Mesh) || o.userData.isEdge || !o.material.emissive)return;
+      const d=o.geometry.userData;
+      if(d.hinge?.kind===highlight || d.apuZone===highlight || d.cabinRole===highlight ||
+         d.cockpitRole===highlight || (highlight==="moving" && d.tailMount?.moving) ||
+         (highlight==="controls" && ["sidesticks","yokes"].includes(d.cockpitRole))) illuminate(o);
+    });
+  }
+}
+
+const tourMaterials = new Map<THREE.Mesh,THREE.Material>();
+function resetTourMaterials(){
+  for(const [mesh,material] of tourMaterials){
+    (mesh.material as THREE.Material).dispose();
+    mesh.material=material;
+  }
+  tourMaterials.clear();
+}
+function tourLesson(page:number) {
+  refreshLessonTint=page===0?()=>highlightEngine(tourStep):undefined;
+  resetTourMaterials();
+  for(const button of tourHead.querySelectorAll<HTMLButtonElement>("[data-page]"))button.setAttribute("aria-pressed",String(Number(button.dataset.page)===page));
+  applySelection();
+  function highlightEngine(index:number){
+    resetTourMaterials();
+    tourStep=index;
+    model?.parts.get("engines")?.group.traverse(o=>{
+      if(!(o instanceof THREE.Mesh) || o.userData.isEdge)return;
+      const d=o.geometry.userData;
+      const unit=d.engineUnit??d.ps90Stage;
+      const highlight=[
+        unit==="fan"||d.ps90Fan||d.tone==="fanBlade",
+        ["lpc","ipc","hpc"].includes(unit)||/-compressor$/.test(o.geometry.name),
+        unit==="chamber"||d.ps90Chamber||o.geometry.name.startsWith("combustor-"),
+        ["lpt","ipt","hpt"].includes(unit)||o.geometry.name.includes("-turbine-"),
+        unit==="nozzle"||d.ps90Exhaust==="back"
+      ][tourStep];
+      if(highlight && o.material.emissive){
+        tourMaterials.set(o,o.material);
+        o.material=o.material.clone();
+        o.material.emissive.set("#bbeb54");
+        o.material.emissiveIntensity=.46;
+      }
+    });
+  }
+  if(page){
+    tourFoot.innerHTML=engineExplainer();
+    const box=tourFoot.firstElementChild!;
+    for(const el of [...box.children]) if(page===1?el.tagName==="DL":el.tagName!=="DL")el.remove();
+    tourFoot.scrollTop=0;
+    return;
+  }
+  const lessons=engineLessons(result.ev.definition.engine);
+  tourFoot.innerHTML=`<div class="tour-play"><div id="tour-key"></div><button id="tour-pause"></button><button id="tour-speed"></button></div>`;
+  $("tour-key").append(engineFlowKey);
+  const play=$("tour-pause"),speed=$("tour-speed");
+  const sync=()=>{play.textContent=tourPaused?"▶ Пуск":"Ⅱ Пауза";speed.textContent="×"+tourSpeed};
+  sync();
+  play.onclick=()=>{tourPaused=!tourPaused;sync()};
+  speed.onclick=()=>{tourSpeed=tourSpeed===1?.5:tourSpeed===.5?.25:1;sync()};
+  showLessonSteps(lessons,highlightEngine,tourStep);
+}
+
+if(!componentView && !cardPreview && !reviewPart && !launchView && !explicitConfig){
+  const home=$("nav-model");
+  home.textContent="← Изучить";
+  home.onclick=event=>{event.preventDefault();tourHome()};
+  if(!location.hash){
+    tourHome();
+    if(partPage)tourPart(partPage.id);
+    else if(launchParams.get("tour")==="engine")tourPart("engines");
+  }
+  window.addEventListener("keydown",event=>{if(touring&&!directory.open&&event.key==="Escape"&&state.selected)tourHome()});
 }
