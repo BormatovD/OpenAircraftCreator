@@ -1,9 +1,10 @@
+import { enginePages } from '../web/enginePages.ts';
 import { tourPages } from '../web/tourPages.ts';
 import { writeFileSync } from 'node:fs';
 import { siteOrigin } from './aircraft-pages.ts';
 import { aircraftPagePath, aircraftPageTypes } from '../web/aircraftDetails.ts';
 
-const urls = ['/', ...aircraftPageTypes.map(aircraftPagePath), ...tourPages.map(p=>p.path)].map(path => siteOrigin + path);
+const urls = ['/', ...aircraftPageTypes.map(aircraftPagePath), ...[...tourPages, ...enginePages].map(p=>p.path)].map(path => siteOrigin + path);
 const sitemap = [
   '<?xml version="1.0" encoding="UTF-8"?>',
   '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
