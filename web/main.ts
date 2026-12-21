@@ -91,7 +91,8 @@ const COMPOSITE_PARTS: Record<string, string> = { compositeBox: "wing.box", comp
 const launchParams = new URLSearchParams(window.location.search);
 const typePage = aircraftTypeForPath(window.location.pathname);
 const typePageTitle = document.title;
-const partPage=tourPageAt(location.pathname);
+const enginePage = enginePageAt(location.pathname);
+const partPage = enginePage ?? tourPageAt(location.pathname);
 const explicitConfig=["ac","aircraft","engine","layout","embed"].some(key=>launchParams.has(key));
 if (typePage && !["ac", "aircraft", "model"].some(key => launchParams.has(key))) {
   launchParams.set("ac", typePage);
@@ -141,6 +142,7 @@ function interiorViewFor(value: string | null | undefined): InteriorView | null 
   return value && Object.hasOwn(interiorParts, value) ? value as InteriorView : null;
 }
 const initialId = isLocalReview ? localModel : requested && "preset" in requested ? requested.preset.aircraftId
+  : enginePage && !explicitConfig ? enginePage.aircraftId
   : (hasFlightCostParams ? PRESETS.find((p) => p.icao === (launchParams.get("ac") ?? "").toUpperCase())?.aircraftId : undefined) ?? "a320ceo";
 const localCabinId = isLocalReview ? layoutFor(initialId, launchParams.get("cabin") ?? undefined)?.id : undefined;
 const initialLayoutId = requested && "layout" in requested ? requested.layout.id
@@ -1918,7 +1920,7 @@ function syncAircraftTitle(): void {
   fleet.href = "/?" + new URLSearchParams({model:id, view:"fleet", unit:"engine", detail:"core", extension:"50"});
   fleet.title = "Агрегаты · " + aircraftLabel(id) + " · базовая модель в новой вкладке";
   const nameNow = AIRCRAFT[id].shortName ?? aircraftLabel(id);
-  if(!explicitConfig && !isLocalReview && (typePage ? presetFor(id)?.icao===typePage : id==="a320ceo")){
+  if(!explicitConfig && !isLocalReview && (typePage ? presetFor(id)?.icao===typePage : id===(enginePage?.aircraftId ?? "a320ceo"))){
     document.title=typePageTitle;
     return;
   }
@@ -3647,6 +3649,7 @@ if (componentView && model) {
 import "./tour.css";
 import {partGuide} from "./partGuide.ts";
 import {aeroSpanM} from "../src/definition.ts";
+import { enginePageAt } from "./enginePages.ts";
 import {tourGroups,tourPageAt} from "./tourPages.ts";
 import {engineLessons,partLessons,type Lesson} from "./partLessons.ts";
 import { PartLocator } from "./partLocator.ts";

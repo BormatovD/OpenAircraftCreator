@@ -1,3 +1,6 @@
+import { enginePages, enginePageAt } from '../web/enginePages.ts';
+import { AIRCRAFT } from '../web/aircraftCatalog.ts';
+import { engineLessons } from '../web/partLessons.ts';
 import {tourPages,tourPageAt} from '../web/tourPages.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -28,7 +31,7 @@ test('canonical editor links are in the collapsed sidebar of the homepage', () =
   const links = Array.from(catalog.matchAll(/<a href="([^"]+)">/g), ([, href]) => href);
   assert.deepEqual(links, paths);
   assert.deepEqual(Array.from(sitemap.matchAll(/<loc>(.*?)<\/loc>/g), ([, url]) => url),
-    [`${siteOrigin}/`, ...paths.map(path => siteOrigin + path), ...tourPages.map(p=>siteOrigin+p.path)]);
+    [`${siteOrigin}/`, ...paths.map(path => siteOrigin + path), ...[...tourPages, ...enginePages].map(p=>siteOrigin+p.path)]);
 });
 
 test('type URLs render the editor and their closed, crawlable aircraft information', () => {
@@ -75,5 +78,36 @@ test('all part lessons have static text, a canonical URL and crawlable links',()
     assert.ok(html.includes(`rel="canonical" href="${siteOrigin}${part.path}"`));
     assert.equal(html.match(/<article>(.*?)<\/article>/s)[1].match(/<h3>/g).length,part.id==="engines"?5:4);
     assert.equal(JSON.parse(html.match(/application\/ld\+json">(.*?)<\/script>/s)[1]).url,siteOrigin+part.path);
+  }
+});
+
+test('each engine has one discoverable landing page with the correct aircraft and lessons', () => {
+  const names = new Set(Object.values(AIRCRAFT).map(d => d.engine.name));
+  assert.deepEqual(new Set(enginePages.map(p => p.label)), names);
+  assert.equal(enginePages.length, names.size);
+  assert.equal(new Set(enginePages.map(p => p.path)).size, names.size);
+  assert.equal(new Set(enginePages.map(p => p.description)).size, names.size);
+  assert.equal(enginePageAt('/ru/engines/ps-90a/').aircraftId, 'tu214-ps90a');
+  assert.equal(enginePageAt('/ru/engines/unknown/'), undefined);
+  const home = renderAircraftEditor(shell);
+  for (const page of enginePages) {
+    const { path, label, aircraftId, aircraft, description } = page;
+    assert.equal(enginePageAt(path), page);
+    assert.equal(enginePageAt(path.slice(0, -1)), page);
+    assert.ok(home.includes(`href="${path}"`));
+    const html = renderAircraftEditor(shell, undefined, page);
+    const canonical = siteOrigin + path;
+    assert.ok(html.includes(`<h1>Как работает ${label} · ${aircraft}</h1>`));
+    assert.ok(html.includes(`<title>Как работает ${label} — ${aircraft}`));
+    assert.ok(html.includes(`rel="canonical" href="${canonical}"`));
+    assert.ok(html.includes(`property="og:url" content="${canonical}"`));
+    const schema = JSON.parse(html.match(/application\/ld\+json">(.*?)<\/script>/s)[1]);
+    assert.equal(schema.url, canonical);
+    assert.equal(schema.description, description);
+    assert.ok(description.includes(label) && description.includes(aircraft));
+    const article = html.match(/<article>(.*?)<\/article>/s)[1];
+    for (const [title, body] of engineLessons(AIRCRAFT[aircraftId].engine)) {
+      assert.ok(article.includes(`<h3>${title}</h3><p>${body}</p>`));
+    }
   }
 });
